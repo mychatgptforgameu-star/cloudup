@@ -5,10 +5,34 @@
 import { CLIENT_ID, PLACEHOLDER_CLIENT_ID, SCOPE, CHUNK_SIZE } from "./config.js";
 import { ensureUploadFolder, alreadyUploaded, fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
+import {
+  STATE_KEY,
+  TRIED_KEY,
+  buildAuthUrl,
+  newState,
+  parseAuthHash,
+  readToken,
+  redirectUriFor,
+  saveToken,
+} from "./auth-redirect.js";
 
 const DONE_KEY = "cloudup.done";
 const MAX_CONCURRENT = 2;
 const MOCK = /(?:^|[?&])mock=1(?:&|$)/.test(window.location.search);
+// Session storage can throw (private mode): then the redirect guard cannot
+// persist, so we never auto-redirect from there and show the button instead.
+const SESSION = probeSession();
+
+function probeSession() {
+  try {
+    const probe = "__cloudup_probe__";
+    window.sessionStorage.setItem(probe, "1");
+    window.sessionStorage.removeItem(probe);
+    return { store: window.sessionStorage, available: true };
+  } catch {
+    return { store: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, available: false };
+  }
+}
 
 const state = {
   token: null,
@@ -206,6 +230,30 @@ if ("serviceWorker" in navigator) {
 }
 
 // --- auth ----------------------------------------------------------------
+function goToGoogle() {
+  const oauthState = newState();
+  try {
+    SESSION.store.setItem(STATE_KEY, oauthState);
+  } catch {
+    /* the state check then fails once and shows the button */
+  }
+  els.statusLine.textContent = "กำลังพาไปเข้าสู่ระบบ Google…";
+  window.location.assign(
+    buildAuthUrl({ clientId: CLIENT_ID, redirectUri: redirectUriFor(window.location), scope: SCOPE, state: oauthState })
+  );
+}
+
+function startWithToken(token) {
+  onToken({ access_token: token });
+  loadGis()
+    .then(() => {
+      state.auth = window.google.accounts.oauth2;
+    })
+    .catch(() => {
+      /* GIS is only needed by the re-auth button; uploading works without it */
+    });
+}
+
 function makeTokenClient() {
   return state.auth.initTokenClient({
     client_id: CLIENT_ID,
@@ -221,6 +269,13 @@ function onToken(resp) {
     return;
   }
   state.token = resp.access_token;
+  if (!MOCK) {
+    try {
+      saveToken(SESSION.store, resp.access_token, resp.expires_in || 3600, Date.now());
+    } catch {
+      /* storage may be blocked: the session still works while the tab lives */
+    }
+  }
   els.signinScreen.hidden = true;
   els.mainScreen.hidden = false;
   els.reauthBtn.hidden = true;
@@ -380,46 +435,101 @@ function onFilesPicked(input) {
   updateControls();
 }
 
+function showSignin(statusText) {
+  setState("signed-out");
+  els.signinScreen.hidden = false;
+  els.statusLine.textContent = statusText || "";
+  updateControls();
+}
+
 async function boot() {
   setState("boot");
   if (MOCK) {
     const mock = await import("./mock.js");
     state.fetchFn = mock.createFetch();
     state.auth = mock.createAuth();
-  } else {
+    setState("signed-out");
+    els.signinScreen.hidden = false;
+    updateControls();
+    return;
+  }
+  {
     if (!CLIENT_ID || CLIENT_ID === PLACEHOLDER_CLIENT_ID) {
       els.notice.hidden = false;
       setState("notice");
       return;
     }
-    try {
-      await loadGis();
-    } catch (err) {
-      els.notice.hidden = false;
-      els.notice.textContent = String(err.message || err);
-      setState("error");
+    state.fetchFn = (...args) => fetch(...args);
+
+    const parsed = parseAuthHash(window.location.hash);
+    if (parsed) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      if (parsed.accessToken && parsed.state === SESSION.store.getItem(STATE_KEY)) {
+        try {
+          saveToken(SESSION.store, parsed.accessToken, parsed.expiresIn, Date.now());
+        } catch {
+          /* keep the in-memory token */
+        }
+        SESSION.store.removeItem(STATE_KEY);
+        SESSION.store.removeItem(TRIED_KEY);
+        startWithToken(parsed.accessToken);
+        return;
+      }
+      const reason = parsed.error || "state";
+      showSignin(`เข้าสู่ระบบไม่สำเร็จ (${reason})`);
       return;
     }
-    state.auth = window.google.accounts.oauth2;
-    state.fetchFn = (...args) => fetch(...args);
+
+    const stored = readToken(SESSION.store, Date.now());
+    if (stored) {
+      startWithToken(stored);
+      return;
+    }
+
+    if (SESSION.available && SESSION.store.getItem(TRIED_KEY) !== "1") {
+      try {
+        SESSION.store.setItem(TRIED_KEY, "1");
+      } catch {
+        /* one more try is harmless */
+      }
+      goToGoogle();
+      return;
+    }
+    showSignin("");
   }
-  setState("signed-out");
-  els.signinScreen.hidden = false;
-  updateControls();
 }
 
 if (els.signinBtn) {
   els.signinBtn.addEventListener("click", () => {
-    try {
-      makeTokenClient().requestAccessToken();
-    } catch (err) {
-      onAuthError(err);
+    if (MOCK) {
+      try {
+        makeTokenClient().requestAccessToken();
+      } catch (err) {
+        onAuthError(err);
+      }
+      return;
     }
+    try {
+      SESSION.store.removeItem(TRIED_KEY);
+    } catch {
+      /* ignore */
+    }
+    goToGoogle();
   });
 }
 
 if (els.reauthBtn) {
   els.reauthBtn.addEventListener("click", () => {
+    if (!MOCK && !state.auth) {
+      // GIS never loaded: a redirect loses the picked files but re-auth works.
+      try {
+        SESSION.store.removeItem(TRIED_KEY);
+      } catch {
+        /* ignore */
+      }
+      goToGoogle();
+      return;
+    }
     try {
       makeTokenClient().requestAccessToken({ prompt: "" });
     } catch (err) {
