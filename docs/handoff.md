@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 00:10
+Updated: 2026-12-12 03:45
 
 ## Status
 - Owner 2026-12-11: web link friends open on their phone to upload photos/files to the cloud, "ให้ใช้งานได้จริง ผ่านลิ้งค์ที่ส่งให้".
@@ -8,6 +8,7 @@ Updated: 2026-12-12 00:10
 - Main fixes after Kimi: `app.js:278` duplicate check searched only the root folder (files live in date subfolders) -> search all app files; `style.css` tail `[hidden]{display:none !important}` (re-auth button showed); `sw.js` network-first, cache `cloudup-v2`.
 
 - 12-12 00:05 DONE: auto sign-in on link open (owner: "กดลิ้งค์แล้วเข้าใช้งานได้ทันที"): `auth-redirect.js` (OAuth implicit redirect, token in sessionStorage, state check, `cloudup.autoTried` loop guard), boot `app.js:445-500`; GIS popup kept only for mid-upload re-auth (`app.js:521-539`). Owner added redirect URI `https://mychatgptforgameu-star.github.io/cloudup/` (curl: no mismatch). Commit 82e6007 live; tests 45/45; headless Chrome e2e `C:\Users\U\kimi-work\cloudup-e2e\e2e.cjs` (channel chrome; Playwright MCP was busy): redirect to Google OK, fake token return -> upload screen, reload stays in, error -> button + Thai message, mock OK, 0 page errors.
+- 12-12 03:40 DONE: owner's phone showed the sign-in button inside LINE's in-app browser (Google blocks OAuth in WebViews). `inAppBrowser`/`lineExternalUrl` in `auth-redirect.js`; boot guard in `app.js` before the hash parse: LINE -> reload with `?openExternalBrowser=1` (LINE opens Chrome), Facebook/Messenger/Instagram/TikTok -> Thai notice + `#copy-link-btn`. Commit d8a1ed4 live, tests 58/58, headless UA test `C:\Users\U\kimi-work\cloudup-e2e\inapp.cjs` PASS. Not yet tested in real LINE.
 
 ## Key files
 - `config.js` CLIENT_ID placeholder `PASTE_CLIENT_ID`; `uploader.js` upload logic; `drive.js` folders + dup check; `app.js` UI/queue; `mock.js` fake GIS + Drive (`?mock=1`); `privacy.html` for the OAuth consent screen.
