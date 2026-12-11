@@ -2,7 +2,7 @@
 // Create an OAuth 2.0 Web client in Google Cloud Console and paste its
 // client ID here. The client ID is public by design; there is no secret.
 
-export const CLIENT_ID = "PASTE_CLIENT_ID";
+export const CLIENT_ID = "16537462679-uos8p6bm3eomi4kf0g6kbg4mo6ed12so.apps.googleusercontent.com";
 
 export const PLACEHOLDER_CLIENT_ID = "PASTE_CLIENT_ID";
 
