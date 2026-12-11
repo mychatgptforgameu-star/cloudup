@@ -1,11 +1,13 @@
 # Handoff
-Updated: 2026-12-11 21:00
+Updated: 2026-12-12 00:10
 
 ## Status
 - Owner 2026-12-11: web link friends open on their phone to upload photos/files to the cloud, "ให้ใช้งานได้จริง ผ่านลิ้งค์ที่ส่งให้".
 - Built (Kimi, Main-verified): static PWA, Thai UI, Google sign-in (GIS token model, scope `drive.file`), uploads to the USER's own Drive folder `อัปจากมือถือ/YYYY-MM-DD`, 8 MiB resumable chunks, retry/backoff, resume, duplicate skip via `appProperties.cu` (SHA-1 of name|size|lastModified), 2 files at a time, wake lock.
 - Tests `node --test tests/` 26/26. Headless Playwright on `index.html?mock=1` (390 px): 3 files incl. 20 MiB and 0 B done, injected 503 retried, duplicate skipped, no console errors, no horizontal scroll; placeholder CLIENT_ID shows the Thai "not configured" notice.
 - Main fixes after Kimi: `app.js:278` duplicate check searched only the root folder (files live in date subfolders) -> search all app files; `style.css` tail `[hidden]{display:none !important}` (re-auth button showed); `sw.js` network-first, cache `cloudup-v2`.
+
+- 12-12 00:05 DONE: auto sign-in on link open (owner: "กดลิ้งค์แล้วเข้าใช้งานได้ทันที"): `auth-redirect.js` (OAuth implicit redirect, token in sessionStorage, state check, `cloudup.autoTried` loop guard), boot `app.js:445-500`; GIS popup kept only for mid-upload re-auth (`app.js:521-539`). Owner added redirect URI `https://mychatgptforgameu-star.github.io/cloudup/` (curl: no mismatch). Commit 82e6007 live; tests 45/45; headless Chrome e2e `C:\Users\U\kimi-work\cloudup-e2e\e2e.cjs` (channel chrome; Playwright MCP was busy): redirect to Google OK, fake token return -> upload screen, reload stays in, error -> button + Thai message, mock OK, 0 page errors.
 
 ## Key files
 - `config.js` CLIENT_ID placeholder `PASTE_CLIENT_ID`; `uploader.js` upload logic; `drive.js` folders + dup check; `app.js` UI/queue; `mock.js` fake GIS + Drive (`?mock=1`); `privacy.html` for the OAuth consent screen.
