@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-11 19:15
+Updated: 2026-12-11 21:00
 
 ## Status
 - Owner 2026-12-11: web link friends open on their phone to upload photos/files to the cloud, "ให้ใช้งานได้จริง ผ่านลิ้งค์ที่ส่งให้".
@@ -12,7 +12,7 @@ Updated: 2026-12-11 19:15
 - Kimi work copy `C:\Users\U\kimi-work\cloudup\` (original `...\cloudup-orig-20261211\`).
 
 ## Next steps
-1. WAITING OWNER: approve public GitHub repo `cloudup` + Pages (`https://mychatgptforgameu-star.github.io/cloudup/`).
+1. DONE 12-11 20:35: owner "ได้จ๊ะ สร้างเลย"; public repo github.com/mychatgptforgameu-star/cloudup (commit author = GitHub noreply email), Pages live `https://mychatgptforgameu-star.github.io/cloudup/` (200). Owner made the OAuth client; `config.js:5` CLIENT_ID set, pushed 5096f34, Pages built; Google accepts the client from the github.io origin (curl: sign-in page, bogus id -> invalid_client). Publish-app was grey (Branding needs home + privacy URLs + authorized domain); unknown if owner published, else friends must be Test users.
 2. Owner in person: Google Cloud Console -> new project, OAuth consent screen (External, app name, support email, privacy URL `.../cloudup/privacy.html`, scope drive.file, publish In production), Web OAuth client with Authorized JavaScript origin `https://mychatgptforgameu-star.github.io`. Main opens the page and pastes the client ID into `config.js`, pushes, verifies.
 3. Real-phone test by the owner (real Google sign-in and Drive not tested yet).
 
