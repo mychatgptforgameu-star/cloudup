@@ -9,6 +9,8 @@ import {
   STATE_KEY,
   TRIED_KEY,
   buildAuthUrl,
+  inAppBrowser,
+  lineExternalUrl,
   newState,
   parseAuthHash,
   readToken,
@@ -53,6 +55,7 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   notice: $("notice"),
+  copyLinkBtn: $("copy-link-btn"),
   signinScreen: $("signin-screen"),
   signinBtn: $("signin-btn"),
   mainScreen: $("main-screen"),
@@ -442,6 +445,33 @@ function showSignin(statusText) {
   updateControls();
 }
 
+// Google refuses OAuth inside in-app WebViews: ask for the real browser instead.
+function showInAppNotice() {
+  els.notice.textContent =
+    'เปิดในแอปนี้ล็อกอิน Google ไม่ได้ — แตะ ⋮ หรือ ... มุมขวาแล้วเลือก "เปิดในเบราว์เซอร์" (Chrome)';
+  els.notice.hidden = false;
+  els.copyLinkBtn.hidden = false;
+  els.signinScreen.hidden = true;
+  setState("notice");
+}
+
+function copyLink() {
+  const link = `${window.location.origin}${window.location.pathname}`;
+  const fallback = () => {
+    els.copyLinkBtn.textContent = link;
+  };
+  try {
+    navigator.clipboard
+      .writeText(link)
+      .then(() => {
+        els.copyLinkBtn.textContent = "คัดลอกแล้ว";
+      })
+      .catch(fallback);
+  } catch {
+    fallback();
+  }
+}
+
 async function boot() {
   setState("boot");
   if (MOCK) {
@@ -460,6 +490,17 @@ async function boot() {
       return;
     }
     state.fetchFn = (...args) => fetch(...args);
+
+    const kind = inAppBrowser(navigator.userAgent);
+    if (kind) {
+      const external = kind === "line" ? lineExternalUrl(window.location.href) : null;
+      if (external) {
+        window.location.replace(external);
+        return;
+      }
+      showInAppNotice();
+      return;
+    }
 
     const parsed = parseAuthHash(window.location.hash);
     if (parsed) {
@@ -516,6 +557,10 @@ if (els.signinBtn) {
     }
     goToGoogle();
   });
+}
+
+if (els.copyLinkBtn) {
+  els.copyLinkBtn.addEventListener("click", copyLink);
 }
 
 if (els.reauthBtn) {

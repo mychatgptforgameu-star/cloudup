@@ -57,6 +57,31 @@ export function readToken(storage, nowMs) {
   }
 }
 
+// Which in-app browser sent this page, or null for a normal browser.
+export function inAppBrowser(ua) {
+  const text = String(ua || "");
+  if (/\bLine\//i.test(text)) return "line";
+  if (/FBAN|FBAV|FB_IAB|Messenger/i.test(text)) return "facebook";
+  if (/Instagram/i.test(text)) return "instagram";
+  if (/musical_ly|BytedanceWebview|TikTok/i.test(text)) return "tiktok";
+  return null;
+}
+
+// LINE opens a URL outside its WebView when it carries openExternalBrowser=1.
+// Null when the parameter is already there (LINE did not switch), or the URL is bad.
+export function lineExternalUrl(href) {
+  let url;
+  try {
+    url = new URL(String(href));
+  } catch {
+    return null;
+  }
+  if (url.searchParams.has("openExternalBrowser")) return null;
+  url.searchParams.set("openExternalBrowser", "1");
+  url.hash = "";
+  return url.toString();
+}
+
 export function newState() {
   const bytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(bytes);

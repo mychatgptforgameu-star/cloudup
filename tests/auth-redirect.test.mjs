@@ -5,6 +5,8 @@ import {
   TOKEN_KEY,
   TRIED_KEY,
   buildAuthUrl,
+  inAppBrowser,
+  lineExternalUrl,
   newState,
   parseAuthHash,
   readToken,
@@ -148,4 +150,81 @@ test("newState is 32 hex characters and random", () => {
   assert.match(a, /^[0-9a-f]{32}$/);
   assert.match(b, /^[0-9a-f]{32}$/);
   assert.notEqual(a, b);
+});
+
+const LINE_ANDROID =
+  "Mozilla/5.0 (Linux; Android 13; SM-A536B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 Line/14.2.1/IAB";
+const LINE_IOS =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Line/14.2.0";
+const FACEBOOK_IOS =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBDV/iPhone14,5;FBMD/iPhone;FBSN/iOS;FBSV/17.0;FBSS/3;FBID/phone;FBLC/en_US;FBOP/5]";
+const MESSENGER_IOS =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FB_IAB/MESSENGER;FBAV/430.0.0.27.116;FBBV/565150951;]";
+const INSTAGRAM_IOS =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 306.0.0.32.108 (iPhone14,5; iOS 17_0; en_US; en; scale=3.00; 1170x2532; 528316146)";
+const TIKTOK_ANDROID =
+  "Mozilla/5.0 (Linux; Android 13; SM-A536B Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/116.0.0.0 Mobile Safari/537.36 musical_ly_2023.09.1_J";
+const CHROME_ANDROID =
+  "Mozilla/5.0 (Linux; Android 13; SM-A536B Build/TP1A.220624.014) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36";
+const SAFARI_IOS =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+
+test("inAppBrowser names LINE on Android", () => {
+  assert.equal(inAppBrowser(LINE_ANDROID), "line");
+});
+
+test("inAppBrowser names LINE on iOS", () => {
+  assert.equal(inAppBrowser(LINE_IOS), "line");
+});
+
+test("inAppBrowser names the Facebook app", () => {
+  assert.equal(inAppBrowser(FACEBOOK_IOS), "facebook");
+});
+
+test("inAppBrowser names Messenger", () => {
+  assert.equal(inAppBrowser(MESSENGER_IOS), "facebook");
+});
+
+test("inAppBrowser names Instagram", () => {
+  assert.equal(inAppBrowser(INSTAGRAM_IOS), "instagram");
+});
+
+test("inAppBrowser names TikTok", () => {
+  assert.equal(inAppBrowser(TIKTOK_ANDROID), "tiktok");
+});
+
+test("inAppBrowser is null in Chrome on Android", () => {
+  assert.equal(inAppBrowser(CHROME_ANDROID), null);
+});
+
+test("inAppBrowser is null in Safari on iOS", () => {
+  assert.equal(inAppBrowser(SAFARI_IOS), null);
+});
+
+test("inAppBrowser is null without a user agent", () => {
+  assert.equal(inAppBrowser(""), null);
+  assert.equal(inAppBrowser(null), null);
+});
+
+test("lineExternalUrl adds the parameter to a bare URL", () => {
+  assert.equal(lineExternalUrl("https://x.github.io/cloudup/"), "https://x.github.io/cloudup/?openExternalBrowser=1");
+});
+
+test("lineExternalUrl keeps existing query parameters", () => {
+  assert.equal(
+    lineExternalUrl("https://x.github.io/cloudup/?mock=1&a=b"),
+    "https://x.github.io/cloudup/?mock=1&a=b&openExternalBrowser=1"
+  );
+});
+
+test("lineExternalUrl drops the hash", () => {
+  assert.equal(
+    lineExternalUrl("https://x.github.io/cloudup/#access_token=tok1&state=s1"),
+    "https://x.github.io/cloudup/?openExternalBrowser=1"
+  );
+});
+
+test("lineExternalUrl is null when the parameter is already there", () => {
+  assert.equal(lineExternalUrl("https://x.github.io/cloudup/?openExternalBrowser=1"), null);
+  assert.equal(lineExternalUrl("https://x.github.io/cloudup/?openExternalBrowser=0"), null);
 });
