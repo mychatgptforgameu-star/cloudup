@@ -316,3 +316,69 @@ test("progress is reported up to the total size", async () => {
   assert.equal(result.status, "done");
   assert.deepEqual(seen, [[64, 64]]);
 });
+
+test("startSession is used instead of the Drive init POST", async () => {
+  const fetchFn = recorder(() => new Response(JSON.stringify({ id: "id-ss" }), { status: 200 }));
+  let started = 0;
+  const startSession = async () => {
+    started += 1;
+    return SESSION;
+  };
+  const result = await uploadFile({ file: makeFile(4), fetchFn, sleep: noSleep, startSession });
+  assert.equal(result.status, "done");
+  assert.equal(started, 1);
+  assert.equal(posts(fetchFn).length, 0);
+  assert.equal(puts(fetchFn).length, 1);
+  assert.equal(puts(fetchFn)[0].url, SESSION);
+});
+
+test("no token and startSession: no Authorization header on any request", async () => {
+  const fetchFn = recorder((url, options) => {
+    const start = Number(/bytes (\d+)-/.exec(options.headers["Content-Range"])[1]);
+    if (start === 0) return new Response("", { status: 308, headers: { Range: "bytes=0-0" } });
+    return new Response(JSON.stringify({ id: "id-noauth" }), { status: 200 });
+  });
+  const result = await uploadFile({
+    file: makeFile(3),
+    fetchFn,
+    sleep: noSleep,
+    chunkSize: 256 * 1024,
+    startSession: async () => SESSION,
+  });
+  assert.equal(result.status, "done");
+  assert.equal(puts(fetchFn).length, 2);
+  for (const call of fetchFn.calls) assert.equal(call.options.headers.Authorization, undefined);
+});
+
+test("a throwing startSession fails with its message", async () => {
+  const fetchFn = recorder(() => new Response(JSON.stringify({ id: "x" }), { status: 200 }));
+  const result = await uploadFile({
+    file: makeFile(2),
+    fetchFn,
+    sleep: noSleep,
+    startSession: async () => {
+      throw new Error("start:http_500");
+    },
+  });
+  assert.equal(result.status, "failed");
+  assert.equal(result.error, "start:http_500");
+});
+
+test("startSession is retried for a restart and a 0-byte file uses it too", async () => {
+  const fetchFn = recorder((url, options) => {
+    if (url === SESSION && options.headers["Content-Range"] === "bytes */0") {
+      return new Response(JSON.stringify({ id: "id-empty" }), { status: 200 });
+    }
+    return new Response("", { status: 404 });
+  });
+  let started = 0;
+  const startSession = async () => {
+    started += 1;
+    return SESSION;
+  };
+  const result = await uploadFile({ file: makeFile(0), fetchFn, sleep: noSleep, startSession });
+  assert.equal(result.status, "done");
+  assert.equal(result.id, "id-empty");
+  assert.equal(started, 1);
+  assert.equal(posts(fetchFn).length, 0);
+});

@@ -14,23 +14,21 @@
 
     <main>
       <h2>ภาษาไทย</h2>
-      <p>แอปนี้ทำงานในเบราว์เซอร์ของคุณเท่านั้น ไม่มีเซิร์ฟเวอร์ของผู้พัฒนา</p>
+      <p>แอปนี้ไม่ต้องล็อกอิน ไฟล์ที่คุณเลือกจะถูกอัปโหลดตรงเข้า Google Drive ของเจ้าของลิงก์</p>
       <ul>
-        <li>แอปอัปโหลดเฉพาะไฟล์ที่คุณเลือก ไปยัง Google Drive ของคุณเอง โดยใช้สิทธิ์ <code>drive.file</code> (แอปเห็นเฉพาะไฟล์ที่แอปสร้าง)</li>
-        <li>ผู้พัฒนาไม่เก็บ ไม่เห็น และไม่ส่งต่อข้อมูลหรือไฟล์ของคุณ</li>
-        <li>โทเคนการเข้าถึงเก็บไว้ในหน่วยความจำของแท็บเท่านั้น ไม่ได้บันทึกลงเครื่อง</li>
-        <li>เบราว์เซอร์อาจเก็บรายการไฟล์ที่อัปแล้วไว้ใน localStorage ของเครื่องคุณ เพื่อข้ามไฟล์ซ้ำ</li>
-        <li>ถอนสิทธิ์ได้ที่ <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a></li>
+        <li>ไฟล์จะเก็บในโฟลเดอร์ <code>อัปจากมือถือ/&lt;วันที่&gt;/&lt;ชื่อผู้ส่ง&gt;</code> ใน Drive ของเจ้าของลิงก์</li>
+        <li>เจ้าของลิงก์มองเห็นไฟล์ที่ส่งมาได้</li>
+        <li>หน้าเว็บเก็บไว้ในเบราว์เซอร์ของคุณเพียงสองอย่าง: ชื่อผู้ส่งที่คุณพิมพ์ และรายการไฟล์ที่อัปเสร็จแล้ว (ไว้ข้ามไฟล์ซ้ำ)</li>
+        <li>มีเซิร์ฟเวอร์ตัวกลางขนาดเล็ก (Google Apps Script) ทำหน้าที่ออกลิงก์อัปโหลดเท่านั้น ไม่ได้เก็บไฟล์</li>
       </ul>
 
       <h2>English</h2>
-      <p>This app runs entirely in your browser. There is no developer server.</p>
+      <p>No login. The files you pick go straight to the link owner's Google Drive.</p>
       <ul>
-        <li>It uploads only the files you pick, to your own Google Drive, with the <code>drive.file</code> permission (the app sees only files it created).</li>
-        <li>The developer collects, sees and stores nothing.</li>
-        <li>The access token stays in tab memory only; it is never written to storage.</li>
-        <li>Your browser may keep a list of uploaded files in this site's localStorage so duplicates can be skipped.</li>
-        <li>Revoke access at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
+        <li>Files land in the folder <code>อัปจากมือถือ/&lt;date&gt;/&lt;sender&gt;</code> in the owner's Drive.</li>
+        <li>The link owner can see the uploaded files.</li>
+        <li>This page stores only your sender name and a list of finished file keys in your browser.</li>
+        <li>A small relay (Google Apps Script) only hands out upload links; it stores no files.</li>
       </ul>
     </main>
 

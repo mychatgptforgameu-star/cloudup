@@ -35,14 +35,15 @@ function parseResumeOffset(headers, fallback) {
 
 async function initSession({ file, folderId, token, fetchFn, appProperties }) {
   const mimeType = file.type || "application/octet-stream";
+  const headers = {
+    "Content-Type": "application/json; charset=UTF-8",
+    "X-Upload-Content-Type": mimeType,
+    "X-Upload-Content-Length": String(file.size),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetchFn(UPLOAD_URL, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json; charset=UTF-8",
-      "X-Upload-Content-Type": mimeType,
-      "X-Upload-Content-Length": String(file.size),
-    },
+    headers,
     body: JSON.stringify({
       name: file.name,
       parents: folderId ? [folderId] : [],
@@ -81,12 +82,15 @@ async function queryStatus(fetchFn, sessionUrl, total) {
  * Upload one file with the Drive resumable protocol.
  * Returns {status:"done", id} | {status:"needAuth", sessionUrl} | {status:"failed", error}.
  * Pass the returned `sessionUrl` back in to resume after re-authentication.
+ * With `startSession` (async () => session URL) the session comes from that
+ * function instead of the Drive init POST, and no token is needed.
  */
 export async function uploadFile({
   file,
   folderId,
   token,
   fetchFn,
+  startSession = null,
   sessionUrl = null,
   chunkSize = DEFAULT_CHUNK,
   onProgress = null,
@@ -106,8 +110,18 @@ export async function uploadFile({
   let restarts = 0;
   let start = 0;
   let failures = 0;
+  let error = null;
 
-  async function startSession() {
+  async function beginSession() {
+    if (typeof startSession === "function") {
+      try {
+        session = await startSession();
+      } catch (err) {
+        return { status: "failed", error: String((err && err.message) || err) };
+      }
+      if (!session) return { status: "failed", error: "startSession returned no URL" };
+      return { status: "ok" };
+    }
     const init = await initSession({ file, folderId, token, fetchFn, appProperties });
     if (init.status === "needAuth") return init;
     if (init.status === "error") return { status: "failed", error: init.message, retryable: init.retryable };
@@ -116,7 +130,7 @@ export async function uploadFile({
   }
 
   if (!session) {
-    const init = await startSession();
+    const init = await beginSession();
     if (init.status === "needAuth") return { status: "needAuth", sessionUrl: null };
     if (init.status === "failed") return { status: "failed", error: init.error };
   }
@@ -153,11 +167,13 @@ export async function uploadFile({
   while (start < total) {
     const end = Math.min(start + chunk, total) - 1;
     let res = null;
-    let error = null;
+    error = null;
+    const chunkHeaders = { "Content-Range": `bytes ${start}-${end}/${total}` };
+    if (token) chunkHeaders.Authorization = `Bearer ${token}`;
     try {
       res = await fetchFn(session, {
         method: "PUT",
-        headers: { Authorization: `Bearer ${token}`, "Content-Range": `bytes ${start}-${end}/${total}` },
+        headers: chunkHeaders,
         body: file.slice(start, end + 1),
       });
     } catch (err) {
@@ -181,7 +197,7 @@ export async function uploadFile({
       if (res.status === 404) {
         if (restarts >= MAX_RESTARTS) return { status: "failed", error: "restart limit reached" };
         restarts += 1;
-        const init = await startSession();
+        const init = await beginSession();
         if (init.status === "needAuth") return { status: "needAuth", sessionUrl: session };
         if (init.status === "failed") return { status: "failed", error: init.error };
         start = 0;
@@ -216,7 +232,7 @@ export async function uploadFile({
       if (q.kind === "restart") {
         if (restarts >= MAX_RESTARTS) return { status: "failed", error: "restart limit reached" };
         restarts += 1;
-        const init = await startSession();
+        const init = await beginSession();
         if (init.status === "needAuth") return { status: "needAuth", sessionUrl: session };
         if (init.status === "failed") return { status: "failed", error: init.error };
         start = 0;

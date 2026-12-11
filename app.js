@@ -1,47 +1,23 @@
-// app.js — UI, queue (2 at a time), resume-after-reauth and progress.
-// All network work goes through uploader.js / drive.js with an injected fetch:
-// the real one in production, mock.js's in-memory one under `?mock=1`.
+// app.js — UI, queue (2 at a time) and progress.
+// No login: every upload asks the Apps Script server for a session, then the
+// browser PUTs the bytes straight to Google. All network work goes through
+// uploader.js / server.js with an injected fetch: the real one in production,
+// mock.js's in-memory one under `?mock=1`.
 
-import { CLIENT_ID, PLACEHOLDER_CLIENT_ID, SCOPE, CHUNK_SIZE } from "./config.js";
-import { ensureUploadFolder, alreadyUploaded, fileKey, appPropertiesFor } from "./drive.js";
+import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
+import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
-import {
-  STATE_KEY,
-  TRIED_KEY,
-  buildAuthUrl,
-  inAppBrowser,
-  lineExternalUrl,
-  newState,
-  parseAuthHash,
-  readToken,
-  redirectUriFor,
-  saveToken,
-} from "./auth-redirect.js";
+import { startUpload } from "./server.js";
 
 const DONE_KEY = "cloudup.done";
+const SENDER_KEY = "cloudup.sender";
+const MOCK_ENDPOINT = "https://script.google.com/macros/s/MOCK/exec";
 const MAX_CONCURRENT = 2;
 const MOCK = /(?:^|[?&])mock=1(?:&|$)/.test(window.location.search);
-// Session storage can throw (private mode): then the redirect guard cannot
-// persist, so we never auto-redirect from there and show the button instead.
-const SESSION = probeSession();
-
-function probeSession() {
-  try {
-    const probe = "__cloudup_probe__";
-    window.sessionStorage.setItem(probe, "1");
-    window.sessionStorage.removeItem(probe);
-    return { store: window.sessionStorage, available: true };
-  } catch {
-    return { store: { getItem: () => null, setItem: () => {}, removeItem: () => {} }, available: false };
-  }
-}
 
 const state = {
-  token: null,
+  endpoint: "",
   fetchFn: null,
-  auth: null,
-  rootFolderId: null,
-  dayFolderId: null,
   files: [],
   active: 0,
   pumping: false,
@@ -55,10 +31,8 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   notice: $("notice"),
-  copyLinkBtn: $("copy-link-btn"),
-  signinScreen: $("signin-screen"),
-  signinBtn: $("signin-btn"),
   mainScreen: $("main-screen"),
+  senderInput: $("sender-input"),
   mediaInput: $("media-input"),
   fileInput: $("file-input"),
   pickMedia: $("pick-media"),
@@ -69,7 +43,6 @@ const els = {
   totalText: $("total-text"),
   startBtn: $("start-btn"),
   retryBtn: $("retry-btn"),
-  reauthBtn: $("reauth-btn"),
   statusLine: $("status-line"),
 };
 
@@ -115,6 +88,22 @@ function cacheKey(key) {
       list.push(key);
       window.localStorage.setItem(DONE_KEY, JSON.stringify(list.slice(-2000)));
     }
+  } catch {
+    /* storage may be blocked */
+  }
+}
+
+function readSender() {
+  try {
+    return String(window.localStorage.getItem(SENDER_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function saveSender(value) {
+  try {
+    window.localStorage.setItem(SENDER_KEY, value);
   } catch {
     /* storage may be blocked */
   }
@@ -232,96 +221,7 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// --- auth ----------------------------------------------------------------
-function goToGoogle() {
-  const oauthState = newState();
-  try {
-    SESSION.store.setItem(STATE_KEY, oauthState);
-  } catch {
-    /* the state check then fails once and shows the button */
-  }
-  els.statusLine.textContent = "กำลังพาไปเข้าสู่ระบบ Google…";
-  window.location.assign(
-    buildAuthUrl({ clientId: CLIENT_ID, redirectUri: redirectUriFor(window.location), scope: SCOPE, state: oauthState })
-  );
-}
-
-function startWithToken(token) {
-  onToken({ access_token: token });
-  loadGis()
-    .then(() => {
-      state.auth = window.google.accounts.oauth2;
-    })
-    .catch(() => {
-      /* GIS is only needed by the re-auth button; uploading works without it */
-    });
-}
-
-function makeTokenClient() {
-  return state.auth.initTokenClient({
-    client_id: CLIENT_ID,
-    scope: SCOPE,
-    callback: (resp) => onToken(resp),
-    error_callback: (err) => onAuthError(err),
-  });
-}
-
-function onToken(resp) {
-  if (!resp || !resp.access_token) {
-    onAuthError(resp);
-    return;
-  }
-  state.token = resp.access_token;
-  if (!MOCK) {
-    try {
-      saveToken(SESSION.store, resp.access_token, resp.expires_in || 3600, Date.now());
-    } catch {
-      /* storage may be blocked: the session still works while the tab lives */
-    }
-  }
-  els.signinScreen.hidden = true;
-  els.mainScreen.hidden = false;
-  els.reauthBtn.hidden = true;
-  els.statusLine.textContent = "";
-  setState("ready");
-  updateControls();
-  if (state.paused) {
-    state.paused = false;
-    pump();
-  }
-}
-
-function onAuthError(err) {
-  const message = (err && (err.message || err.type)) || "unknown";
-  els.statusLine.textContent = `เข้าสู่ระบบไม่สำเร็จ (${message})`;
-  setState("auth-error");
-}
-
-function loadGis() {
-  return new Promise((resolve, reject) => {
-    if (window.google && window.google.accounts && window.google.accounts.oauth2) {
-      resolve();
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://accounts.google.com/gsi/client";
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("โหลด Google Identity Services ไม่ได้"));
-    document.head.append(script);
-  });
-}
-
 // --- queue ---------------------------------------------------------------
-async function getFolder() {
-  if (state.dayFolderId) return state.dayFolderId;
-  const { rootId, dayId } = await ensureUploadFolder(state.token, state.fetchFn);
-  state.rootFolderId = rootId;
-  state.dayFolderId = dayId;
-  return dayId;
-}
-
 async function runItem(item) {
   try {
     if (item.key && isCached(item.key)) {
@@ -331,26 +231,21 @@ async function runItem(item) {
       updateTotals();
       return;
     }
-    const folderId = await getFolder();
-    if (item.key) {
-      const exists = await alreadyUploaded(state.token, null, item.key, state.fetchFn);
-      if (exists) {
-        item.status = "skipped";
-        item.loaded = item.file.size;
-        cacheKey(item.key);
-        renderFile(item);
-        updateTotals();
-        return;
-      }
-    }
     const result = await uploadFile({
       file: item.file,
-      folderId,
-      token: state.token,
       fetchFn: state.fetchFn,
       sessionUrl: item.sessionUrl,
       chunkSize: CHUNK_SIZE,
       appProperties: item.key ? appPropertiesFor(item.key) : null,
+      startSession: () =>
+        startUpload({
+          endpoint: state.endpoint,
+          fetchFn: state.fetchFn,
+          fileName: item.file.name,
+          mimeType: item.file.type || "application/octet-stream",
+          size: item.file.size,
+          sender: readSender(),
+        }),
       onProgress: (loaded) => {
         item.loaded = loaded;
         renderFile(item);
@@ -365,11 +260,9 @@ async function runItem(item) {
       cacheKey(item.key);
     } else if (result.status === "needAuth") {
       item.sessionUrl = result.sessionUrl || item.sessionUrl;
-      state.paused = true;
-      item.status = "pending";
-      els.reauthBtn.hidden = false;
-      els.statusLine.textContent = "เซสชันหมดอายุ แตะปุ่มด้านบนเพื่อเข้าสู่ระบบอีกครั้ง";
-      setState("need-auth");
+      item.status = "failed";
+      item.error = "เซิร์ฟเวอร์ปฏิเสธ ลองใหม่";
+      item.node.title = item.error;
     } else {
       item.status = "failed";
       item.error = result.error || "ไม่ทราบสาเหตุ";
@@ -438,149 +331,30 @@ function onFilesPicked(input) {
   updateControls();
 }
 
-function showSignin(statusText) {
-  setState("signed-out");
-  els.signinScreen.hidden = false;
-  els.statusLine.textContent = statusText || "";
-  updateControls();
-}
-
-// Google refuses OAuth inside in-app WebViews: ask for the real browser instead.
-function showInAppNotice() {
-  els.notice.textContent =
-    'เปิดในแอปนี้ล็อกอิน Google ไม่ได้ — แตะ ⋮ หรือ ... มุมขวาแล้วเลือก "เปิดในเบราว์เซอร์" (Chrome)';
-  els.notice.hidden = false;
-  els.copyLinkBtn.hidden = false;
-  els.signinScreen.hidden = true;
-  setState("notice");
-}
-
-function copyLink() {
-  const link = `${window.location.origin}${window.location.pathname}`;
-  const fallback = () => {
-    els.copyLinkBtn.textContent = link;
-  };
-  try {
-    navigator.clipboard
-      .writeText(link)
-      .then(() => {
-        els.copyLinkBtn.textContent = "คัดลอกแล้ว";
-      })
-      .catch(fallback);
-  } catch {
-    fallback();
-  }
-}
-
 async function boot() {
   setState("boot");
+  const endpoint = MOCK ? MOCK_ENDPOINT : UPLOAD_ENDPOINT;
+  if (!MOCK && (!endpoint || endpoint === ENDPOINT_PLACEHOLDER)) {
+    els.notice.textContent = "ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์รับไฟล์";
+    els.notice.hidden = false;
+    setState("notice");
+    return;
+  }
+  state.endpoint = endpoint;
   if (MOCK) {
     const mock = await import("./mock.js");
     state.fetchFn = mock.createFetch();
-    state.auth = mock.createAuth();
-    setState("signed-out");
-    els.signinScreen.hidden = false;
-    updateControls();
-    return;
-  }
-  {
-    if (!CLIENT_ID || CLIENT_ID === PLACEHOLDER_CLIENT_ID) {
-      els.notice.hidden = false;
-      setState("notice");
-      return;
-    }
+  } else {
     state.fetchFn = (...args) => fetch(...args);
-
-    const kind = inAppBrowser(navigator.userAgent);
-    if (kind) {
-      const external = kind === "line" ? lineExternalUrl(window.location.href) : null;
-      if (external) {
-        window.location.replace(external);
-        return;
-      }
-      showInAppNotice();
-      return;
-    }
-
-    const parsed = parseAuthHash(window.location.hash);
-    if (parsed) {
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      if (parsed.accessToken && parsed.state === SESSION.store.getItem(STATE_KEY)) {
-        try {
-          saveToken(SESSION.store, parsed.accessToken, parsed.expiresIn, Date.now());
-        } catch {
-          /* keep the in-memory token */
-        }
-        SESSION.store.removeItem(STATE_KEY);
-        SESSION.store.removeItem(TRIED_KEY);
-        startWithToken(parsed.accessToken);
-        return;
-      }
-      const reason = parsed.error || "state";
-      showSignin(`เข้าสู่ระบบไม่สำเร็จ (${reason})`);
-      return;
-    }
-
-    const stored = readToken(SESSION.store, Date.now());
-    if (stored) {
-      startWithToken(stored);
-      return;
-    }
-
-    if (SESSION.available && SESSION.store.getItem(TRIED_KEY) !== "1") {
-      try {
-        SESSION.store.setItem(TRIED_KEY, "1");
-      } catch {
-        /* one more try is harmless */
-      }
-      goToGoogle();
-      return;
-    }
-    showSignin("");
   }
+  els.mainScreen.hidden = false;
+  setState("ready");
+  updateControls();
 }
 
-if (els.signinBtn) {
-  els.signinBtn.addEventListener("click", () => {
-    if (MOCK) {
-      try {
-        makeTokenClient().requestAccessToken();
-      } catch (err) {
-        onAuthError(err);
-      }
-      return;
-    }
-    try {
-      SESSION.store.removeItem(TRIED_KEY);
-    } catch {
-      /* ignore */
-    }
-    goToGoogle();
-  });
-}
-
-if (els.copyLinkBtn) {
-  els.copyLinkBtn.addEventListener("click", copyLink);
-}
-
-if (els.reauthBtn) {
-  els.reauthBtn.addEventListener("click", () => {
-    if (!MOCK && !state.auth) {
-      // GIS never loaded: a redirect loses the picked files but re-auth works.
-      try {
-        SESSION.store.removeItem(TRIED_KEY);
-      } catch {
-        /* ignore */
-      }
-      goToGoogle();
-      return;
-    }
-    try {
-      makeTokenClient().requestAccessToken({ prompt: "" });
-    } catch (err) {
-      onAuthError(err);
-    }
-  });
+if (els.senderInput) {
+  els.senderInput.value = readSender();
+  els.senderInput.addEventListener("input", () => saveSender(els.senderInput.value));
 }
 
 if (els.pickMedia) els.pickMedia.addEventListener("click", () => els.mediaInput.click());
@@ -591,7 +365,6 @@ if (els.fileInput) els.fileInput.addEventListener("change", () => onFilesPicked(
 if (els.startBtn) {
   els.startBtn.addEventListener("click", () => {
     state.paused = false;
-    els.reauthBtn.hidden = true;
     pump();
   });
 }

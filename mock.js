@@ -1,4 +1,4 @@
-// mock.js — offline stand-ins for Google Identity Services and the Drive API.
+// mock.js — offline stand-ins for the upload server and the Drive API.
 // Only loaded when the page URL contains `mock=1`. Everything is in memory.
 // It injects one 503 on the first chunk of the second file so retry logic
 // can be exercised by a headless test.
@@ -23,23 +23,6 @@ function parseQ(url) {
 function readQuoted(q, prefix) {
   const m = new RegExp(`${prefix}'((?:\\\\.|[^'\\\\])*)'`).exec(q);
   return m ? m[1].replace(/\\\\/g, "\\").replace(/\\'/g, "'") : null;
-}
-
-export function createAuth() {
-  return {
-    initTokenClient(config) {
-      return {
-        requestAccessToken() {
-          const callback = config && config.callback;
-          Promise.resolve().then(() => {
-            if (typeof callback === "function") {
-              callback({ access_token: "mock", expires_in: 3600, scope: config.scope });
-            }
-          });
-        },
-      };
-    },
-  };
 }
 
 export function createFetch() {
@@ -73,6 +56,22 @@ export function createFetch() {
   async function handle(url, options = {}) {
     const method = (options.method || "GET").toUpperCase();
     const path = url.split("?")[0];
+
+    // Upload server (Apps Script): hands out a session URL, no login involved.
+    if (method === "POST" && url.startsWith("https://script.google.com/")) {
+      const body = JSON.parse(options.body || "{}");
+      const id = nextId("session");
+      sessions.set(id, {
+        name: body.fileName || "file",
+        appProperties: {},
+        parents: [],
+        total: Number(body.size || 0),
+        received: 0,
+        index: sessionCount++,
+        injected: false,
+      });
+      return jsonResponse({ ok: true, uploadUrl: `https://mock.upload/session/${id}`, folder: "อัปจากมือถือ/mock/x" });
+    }
 
     if (method === "POST" && url.startsWith("https://www.googleapis.com/upload/")) {
       const body = JSON.parse(options.body || "{}");

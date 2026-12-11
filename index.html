@@ -12,22 +12,19 @@
   <body data-state="boot">
     <header class="app-header">
       <h1>อัปขึ้นคลาวด์</h1>
-      <p class="lede">ไฟล์จะไปเก็บใน Google Drive ของคุณเอง ผู้ทำแอปมองไม่เห็นไฟล์ของคุณ</p>
+      <p class="lede">ส่งรูปและไฟล์เข้า Google Drive ของเจ้าของลิงก์ ไม่ต้องล็อกอิน</p>
     </header>
 
     <main>
-      <p id="notice" class="notice" hidden>ยังไม่ได้ตั้งค่า CLIENT_ID — เพิ่ม client ID ของ Google ใน config.js ก่อนใช้งานจริง</p>
-      <button id="copy-link-btn" class="btn" type="button" hidden>คัดลอกลิงก์</button>
-
-      <section id="signin-screen" hidden>
-        <button id="signin-btn" class="btn primary" type="button">เข้าสู่ระบบด้วย Google</button>
-        <p class="hint">แอปขอสิทธิ์เข้าถึงเฉพาะไฟล์ที่แอปสร้างขึ้น (drive.file)</p>
-      </section>
+      <p id="notice" class="notice" hidden>ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์รับไฟล์</p>
 
       <p id="status-line" class="status" role="status" aria-live="polite"></p>
 
       <section id="main-screen" hidden>
         <p class="hint warn">อย่าปิดหน้าจอหรือสลับไปแอปอื่นระหว่างอัปโหลด</p>
+
+        <label class="hint" for="sender-input">ชื่อผู้ส่ง (ไม่ใส่ก็ได้)</label>
+        <input id="sender-input" type="text" maxlength="40" autocomplete="name" placeholder="เช่น ต้น" />
 
         <div class="pickers">
           <button id="pick-media" class="btn" type="button">เลือกรูป/วิดีโอ</button>
@@ -44,8 +41,6 @@
           <span id="total-text">0%</span>
         </div>
 
-        <button id="reauth-btn" class="btn warn" type="button" hidden>เซสชันหมดอายุ แตะเพื่อเข้าสู่ระบบอีกครั้ง</button>
-
         <div class="actions">
           <button id="start-btn" class="btn primary" type="button" disabled>เริ่มอัปโหลด</button>
           <button id="retry-btn" class="btn" type="button" hidden>ลองใหม่เฉพาะที่ล้มเหลว</button>
@@ -55,7 +50,7 @@
 
     <footer class="app-footer">
       <a href="./privacy.html">นโยบายความเป็นส่วนตัว</a>
-      <span>· ทำงานในเบราว์เซอร์เท่านั้น ไม่มีเซิร์ฟเวอร์</span>
+      <span>· ไฟล์ที่ส่งจะเก็บใน Drive ของเจ้าของลิงก์ และเจ้าของลิงก์มองเห็นไฟล์</span>
     </footer>
 
     <script type="module" src="./app.js"></script>

@@ -12,3 +12,8 @@ export const ROOT_FOLDER_NAME = "อัปจากมือถือ";
 
 // 8 MiB: a multiple of 256 KiB, the Drive requirement.
 export const CHUNK_SIZE = 8 * 1024 * 1024;
+
+// Apps Script web-app URL of the upload server. Public by design.
+export const UPLOAD_ENDPOINT = "https://script.google.com/macros/s/AKfycbwdekH3sETlCUT9m-wsWl6mf-uh-0MIQtxnEoZvF-h2qFTTBFjGmhVCFde6vML2HsGX/exec";
+
+export const ENDPOINT_PLACEHOLDER = "PASTE_EXEC_URL";
