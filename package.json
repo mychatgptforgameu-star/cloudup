@@ -1,0 +1,9 @@
+{
+  "name": "cloudup",
+  "private": true,
+  "type": "module",
+  "description": "Static phone-to-Google-Drive uploader (no server, no build step)",
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}

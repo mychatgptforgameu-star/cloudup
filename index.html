@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b7a68" />
+    <title>อัปขึ้นคลาวด์</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body data-state="boot">
+    <header class="app-header">
+      <h1>อัปขึ้นคลาวด์</h1>
+      <p class="lede">ไฟล์จะไปเก็บใน Google Drive ของคุณเอง ผู้ทำแอปมองไม่เห็นไฟล์ของคุณ</p>
+    </header>
+
+    <main>
+      <p id="notice" class="notice" hidden>ยังไม่ได้ตั้งค่า CLIENT_ID — เพิ่ม client ID ของ Google ใน config.js ก่อนใช้งานจริง</p>
+
+      <section id="signin-screen" hidden>
+        <button id="signin-btn" class="btn primary" type="button">เข้าสู่ระบบด้วย Google</button>
+        <p class="hint">แอปขอสิทธิ์เข้าถึงเฉพาะไฟล์ที่แอปสร้างขึ้น (drive.file)</p>
+      </section>
+
+      <section id="main-screen" hidden>
+        <p class="hint warn">อย่าปิดหน้าจอหรือสลับไปแอปอื่นระหว่างอัปโหลด</p>
+
+        <div class="pickers">
+          <button id="pick-media" class="btn" type="button">เลือกรูป/วิดีโอ</button>
+          <button id="pick-files" class="btn" type="button">เลือกไฟล์อื่น</button>
+        </div>
+        <input id="media-input" type="file" accept="image/*,video/*" multiple hidden />
+        <input id="file-input" type="file" multiple hidden />
+
+        <p id="empty" class="hint">ยังไม่ได้เลือกไฟล์</p>
+        <ul id="file-list" class="file-list"></ul>
+
+        <div class="total">
+          <progress id="total-bar" max="100" value="0"></progress>
+          <span id="total-text">0%</span>
+        </div>
+
+        <button id="reauth-btn" class="btn warn" type="button" hidden>เซสชันหมดอายุ แตะเพื่อเข้าสู่ระบบอีกครั้ง</button>
+
+        <div class="actions">
+          <button id="start-btn" class="btn primary" type="button" disabled>เริ่มอัปโหลด</button>
+          <button id="retry-btn" class="btn" type="button" hidden>ลองใหม่เฉพาะที่ล้มเหลว</button>
+        </div>
+
+        <p id="status-line" class="status" role="status" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <a href="./privacy.html">นโยบายความเป็นส่วนตัว</a>
+      <span>· ทำงานในเบราว์เซอร์เท่านั้น ไม่มีเซิร์ฟเวอร์</span>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
