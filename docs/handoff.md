@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 04:30
+Updated: 2026-12-12 04:45
 
 ## Status
 - Owner 2026-12-11: web link friends open on their phone to upload photos/files to the cloud, "ให้ใช้งานได้จริง ผ่านลิ้งค์ที่ส่งให้".
@@ -17,6 +17,11 @@ Updated: 2026-12-12 04:30
 - Redeploy receiver: PowerShell in `receiver\`: `clasp push -f` then `clasp update-deployment <id>` (bash cwd case breaks clasp: "Content directory is a symlink").
 - Test files left in owner's Drive: `อัปจากมือถือ/2026-12-12/ทดสอบระบบ/` (cloudup-test.txt, cloudup-live-test.jpg 10 MB); owner may delete.
 - Risk: anyone with the link can upload into the owner's Drive (no key); MAX_SIZE 5 GB per file.
+
+## ACTIVE 12-12 04:45: native Android app (owner: web upload "ช้ามาก", wants own app "ดูเท่"; picked option ก = Android APK sideload, free; name stays "อัปขึ้นคลาวด์")
+- Plan (Main): Expo SDK 58 / RN 0.88 (same toolchain as VELORA, local APK builds proven: petfit/builds/AngS-*.apk), new project `07-apps/cloudup/mobile/`. Reuses the Apps Script receiver (config.js UPLOAD_ENDPOINT): POST start -> Drive session URL -> PUT whole file (background upload task), sender name, multi-pick photos/videos, progress notification, Thai UI, own icon.
+- Pieces: P1 scaffold + upload core + tests (Kimi); P2 screen + icon (Kimi); P3 APK build (Main, heavy-slot gate). Owner said speed issue unmeasured; told owner the network may be the limit.
+- Android SDK at %LOCALAPPDATA%\Android\Sdk (platforms 36/37), JDK 17.
 
 ## Key files
 - `config.js` CLIENT_ID placeholder `PASTE_CLIENT_ID`; `uploader.js` upload logic; `drive.js` folders + dup check; `app.js` UI/queue; `mock.js` fake GIS + Drive (`?mock=1`); `privacy.html` for the OAuth consent screen.
