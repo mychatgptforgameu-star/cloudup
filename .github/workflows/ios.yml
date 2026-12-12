@@ -16,3 +16,29 @@ jobs:
       - name: swift test
         shell: bash
         run: set -o pipefail; swift test --package-path ios/CloudUpCore 2>&1 | tee core-test.txt
+  app:
+    needs: core
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: xcodebuild version
+        shell: bash
+        run: xcodebuild -version
+      - name: install xcodegen
+        shell: bash
+        run: brew install xcodegen
+      - name: generate project
+        shell: bash
+        run: cd ios && xcodegen generate
+      - name: simulator test
+        shell: bash
+        run: |
+          UDID=$(bash ios/ci/pick-simulator.sh)
+          set -o pipefail
+          xcodebuild test -project ios/CloudUp.xcodeproj -scheme CloudUp -destination "platform=iOS Simulator,id=$UDID" CODE_SIGNING_ALLOWED=NO 2>&1 | tee app-test.txt
+      - name: app-test
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-test
+          path: app-test.txt
