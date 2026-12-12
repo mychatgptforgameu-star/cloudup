@@ -14,7 +14,8 @@
  *     -> {"ok":true,"uploadUrl":"<location>","folder":"<root>/<date>/<sender>"}
  *     -> {"ok":false,"error":"bad_action"|"bad_json"|"bad_size"|"drive_<status>"|"server"}
  *   POST {"action":"login", "password":...}
- *     -> {"ok":true,"token":"v1.<expMs>.<sig>","expiresAt":<ms>}
+ *     -> {"ok":true,"token":"v1.<expMs>.<sig>","expiresAt":<ms>,"root":<list answer>}
+ *        `root` is exactly the answer of the root `list` (S1)
  *     -> {"ok":false,"error":"not_configured"|"locked"|"bad_password"|"server"}
  *   POST {"action":"list", "token":..., "folderId":..., "t":..., "pageToken":...}
  *     -> {"ok":true,"folderId":<id null>,"items":[Item],"nextPageToken":<string null>}
@@ -59,6 +60,10 @@ const THUMB_HOST_RE = /^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\/
 const LOGIN_FAIL_KEY = "cloudup.lf";
 const SWEEP_KEY = "cloudup.sweep";
 const SHARE_PREFIX = "sh_";
+const ROOT_ID_KEY = "root_id";
+const THUMB_LIST_PREFIX = "th320_";
+const CACHE_TTL_SEC = 21600;
+const THUMB_CACHE_MAX_CHARS = 95000;
 
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -270,7 +275,116 @@ function handleLogin_(body) {
     return jsonOut({ ok: false, error: "bad_password" });
   }
   const expMs = nowMs_() + TOKEN_TTL_MS;
-  return jsonOut({ ok: true, token: makeToken_(secret, expMs), expiresAt: expMs });
+  let root;
+  try {
+    root = rootPayload_(secret, null);
+  } catch (err) {
+    console.error(err);
+    root = { ok: false, error: "server" };
+  }
+  return jsonOut({ ok: true, token: makeToken_(secret, expMs), expiresAt: expMs, root: root });
+}
+
+/** Cached root folder id, or null. Never throws. */
+function cachedRootId_() {
+  try {
+    return CacheService.getScriptCache().get(ROOT_ID_KEY) || null;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** S2: remember the root folder id for CACHE_TTL_SEC. Never throws. */
+function cacheRootId_(id) {
+  try {
+    CacheService.getScriptCache().put(ROOT_ID_KEY, id, CACHE_TTL_SEC);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+/** S2: forget the cached root folder id. Never throws. */
+function forgetRootId_() {
+  try {
+    CacheService.getScriptCache().remove(ROOT_ID_KEY);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+/**
+ * The answer of listing one folder page: `{ payload }` where payload is the
+ * list response, plus `status` (the Drive status; 404 makes a cached root id
+ * fall back to the lookup).
+ */
+function listPayload_(secret, id, pageToken) {
+  const enc = encodeURIComponent;
+  let url = DRIVE_API + "/files?q=" + enc("'" + id + "' in parents and trashed = false") +
+    "&orderBy=" + enc("folder,createdTime desc") +
+    "&pageSize=" + PAGE_SIZE +
+    "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail)");
+  if (pageToken !== null) {
+    url += "&pageToken=" + enc(pageToken);
+  }
+
+  const res = driveGet_(url);
+  const status = res.getResponseCode();
+  if (status !== 200) {
+    return { status: status, payload: { ok: false, error: "drive_" + status } };
+  }
+  const data = JSON.parse(res.getContentText() || "{}");
+  const files = Array.isArray(data.files) ? data.files : [];
+  const items = files.map(function (f) {
+    const mimeType = typeof f.mimeType === "string" ? f.mimeType : "";
+    const folder = mimeType === FOLDER_MIME;
+    return {
+      id: f.id,
+      t: ticket_(secret, f.id),
+      name: typeof f.name === "string" ? f.name : "",
+      kind: folder ? "folder" : "file",
+      mimeType: mimeType,
+      size: !folder && f.size !== undefined && f.size !== null && isFinite(Number(f.size))
+        ? Number(f.size)
+        : null,
+      hasThumb: !folder && f.hasThumbnail === true
+    };
+  });
+  return {
+    status: status,
+    payload: {
+      ok: true,
+      folderId: id,
+      items: items,
+      nextPageToken: typeof data.nextPageToken === "string" ? data.nextPageToken : null
+    }
+  };
+}
+
+/**
+ * S1, S2: the root page. The cached id is tried first; an id that fails to
+ * open (404) falls back to the lookup and the key is refreshed. A missing
+ * root answers the empty page and is never created.
+ */
+function rootPayload_(secret, pageToken) {
+  const id = cachedRootId_();
+  if (id) {
+    const cached = listPayload_(secret, id, pageToken);
+    if (cached.status !== 404) {
+      return cached.payload;
+    }
+  }
+  const it = DriveApp.getRootFolder().getFoldersByName(ROOT_FOLDER_NAME);
+  if (!it.hasNext()) {
+    if (id) {
+      forgetRootId_();
+    }
+    return { ok: true, folderId: null, items: [], nextPageToken: null };
+  }
+  const fresh = it.next().getId();
+  if (fresh !== id) {
+    cacheRootId_(fresh);
+  }
+  return listPayload_(secret, fresh, pageToken).payload;
 }
 
 /** C2, C7-C9. */
@@ -295,54 +409,11 @@ function handleList_(body) {
     return jsonOut({ ok: false, error: "not_found" });
   }
 
-  let id;
+  const pageToken = hasPage ? body.pageToken : null;
   if (hasFolder) {
-    id = body.folderId;
-  } else {
-    const it = DriveApp.getRootFolder().getFoldersByName(ROOT_FOLDER_NAME);
-    if (!it.hasNext()) {
-      return jsonOut({ ok: true, folderId: null, items: [], nextPageToken: null });
-    }
-    id = it.next().getId();
+    return jsonOut(listPayload_(secret, body.folderId, pageToken).payload);
   }
-
-  const enc = encodeURIComponent;
-  let url = DRIVE_API + "/files?q=" + enc("'" + id + "' in parents and trashed = false") +
-    "&orderBy=" + enc("folder,createdTime desc") +
-    "&pageSize=" + PAGE_SIZE +
-    "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail)");
-  if (hasPage) {
-    url += "&pageToken=" + enc(body.pageToken);
-  }
-
-  const res = driveGet_(url);
-  const status = res.getResponseCode();
-  if (status !== 200) {
-    return jsonOut({ ok: false, error: "drive_" + status });
-  }
-  const data = JSON.parse(res.getContentText() || "{}");
-  const files = Array.isArray(data.files) ? data.files : [];
-  const items = files.map(function (f) {
-    const mimeType = typeof f.mimeType === "string" ? f.mimeType : "";
-    const folder = mimeType === FOLDER_MIME;
-    return {
-      id: f.id,
-      t: ticket_(secret, f.id),
-      name: typeof f.name === "string" ? f.name : "",
-      kind: folder ? "folder" : "file",
-      mimeType: mimeType,
-      size: !folder && f.size !== undefined && f.size !== null && isFinite(Number(f.size))
-        ? Number(f.size)
-        : null,
-      hasThumb: !folder && f.hasThumbnail === true
-    };
-  });
-  return jsonOut({
-    ok: true,
-    folderId: id,
-    items: items,
-    nextPageToken: typeof data.nextPageToken === "string" ? data.nextPageToken : null
-  });
+  return jsonOut(rootPayload_(secret, pageToken));
 }
 
 /** Swap a trailing `=s<digits>` for `=s<size>`, or append it. */
@@ -391,68 +462,101 @@ function handleThumbs_(body) {
 
   const enc = encodeURIComponent;
   const auth = { Authorization: "Bearer " + ScriptApp.getOAuthToken() };
-  const metaRes = UrlFetchApp.fetchAll(files.map(function (f) {
-    return {
-      url: DRIVE_API + "/files/" + enc(f.id) + "?fields=" + enc("id,thumbnailLink,trashed"),
-      method: "get",
-      headers: auth,
-      muteHttpExceptions: true
-    };
-  }));
+  const values = files.map(function () { return null; });
 
-  const links = files.map(function (f, i) {
-    const res = metaRes[i];
-    if (!res || res.getResponseCode() !== 200) {
-      return null;
-    }
-    let data;
+  // S3: list-size answers come from the script cache when present; only the
+  // misses reach Drive. Previews are never cached. The ticket check above runs
+  // first, so a cache hit never skips it.
+  const cache = CacheService.getScriptCache();
+  let hits = {};
+  if (!preview) {
     try {
-      data = JSON.parse(res.getContentText() || "{}");
+      hits = cache.getAll(files.map(function (f) { return THUMB_LIST_PREFIX + f.id; })) || {};
     } catch (err) {
-      return null;
-    }
-    if (!data || data.trashed === true) {
-      return null;
-    }
-    if (typeof data.thumbnailLink !== "string" || !THUMB_HOST_RE.test(data.thumbnailLink)) {
-      return null;
-    }
-    return thumbUrl_(data.thumbnailLink, size);
-  });
-
-  const wanted = [];
-  for (let i = 0; i < links.length; i++) {
-    if (links[i]) {
-      wanted.push({ index: i, url: links[i] });
+      hits = {};
     }
   }
-  const values = files.map(function () { return null; });
-  if (wanted.length > 0) {
-    const imgRes = UrlFetchApp.fetchAll(wanted.map(function (w) {
-      return { url: w.url, method: "get", headers: auth, muteHttpExceptions: true };
+  const missing = [];
+  for (let i = 0; i < files.length; i++) {
+    const hit = hits[THUMB_LIST_PREFIX + files[i].id];
+    if (typeof hit === "string" && hit) {
+      values[i] = hit;
+    } else {
+      missing.push(i);
+    }
+  }
+
+  if (missing.length > 0) {
+    const metaRes = UrlFetchApp.fetchAll(missing.map(function (i) {
+      return {
+        url: DRIVE_API + "/files/" + enc(files[i].id) + "?fields=" + enc("id,thumbnailLink,trashed"),
+        method: "get",
+        headers: auth,
+        muteHttpExceptions: true
+      };
     }));
-    for (let i = 0; i < wanted.length; i++) {
-      const res = imgRes[i];
+
+    const wanted = [];
+    for (let j = 0; j < missing.length; j++) {
+      const i = missing[j];
+      const res = metaRes[j];
       if (!res || res.getResponseCode() !== 200) {
         continue;
       }
-      const headers = res.getHeaders() || {};
-      let ct = "";
-      for (const k in headers) {
-        if (String(k).toLowerCase() === "content-type") {
-          ct = headers[k];
-          break;
+      let data;
+      try {
+        data = JSON.parse(res.getContentText() || "{}");
+      } catch (err) {
+        continue;
+      }
+      if (!data || data.trashed === true) {
+        continue;
+      }
+      if (typeof data.thumbnailLink !== "string" || !THUMB_HOST_RE.test(data.thumbnailLink)) {
+        continue;
+      }
+      wanted.push({ index: i, url: thumbUrl_(data.thumbnailLink, size) });
+    }
+
+    if (wanted.length > 0) {
+      const imgRes = UrlFetchApp.fetchAll(wanted.map(function (w) {
+        return { url: w.url, method: "get", headers: auth, muteHttpExceptions: true };
+      }));
+      const puts = {};
+      for (let k = 0; k < wanted.length; k++) {
+        const res = imgRes[k];
+        if (!res || res.getResponseCode() !== 200) {
+          continue;
+        }
+        const headers = res.getHeaders() || {};
+        let ct = "";
+        for (const h in headers) {
+          if (String(h).toLowerCase() === "content-type") {
+            ct = headers[h];
+            break;
+          }
+        }
+        if (String(ct).split(";")[0].trim().toLowerCase().indexOf("image/") !== 0) {
+          continue;
+        }
+        const bytes = res.getContent();
+        if (!bytes || bytes.length > (preview ? THUMB_PREVIEW_MAX_BYTES : THUMB_MAX_BYTES)) {
+          continue;
+        }
+        const value = "data:" + String(ct).split(";")[0].trim().toLowerCase() +
+          ";base64," + Utilities.base64Encode(bytes);
+        values[wanted[k].index] = value;
+        if (!preview && value.length <= THUMB_CACHE_MAX_CHARS) {
+          puts[THUMB_LIST_PREFIX + files[wanted[k].index].id] = value;
         }
       }
-      if (String(ct).split(";")[0].trim().toLowerCase().indexOf("image/") !== 0) {
-        continue;
+      if (!preview && Object.keys(puts).length > 0) {
+        try {
+          cache.putAll(puts, CACHE_TTL_SEC);
+        } catch (err) {
+          console.error(err);
+        }
       }
-      const bytes = res.getContent();
-      if (!bytes || bytes.length > (preview ? THUMB_PREVIEW_MAX_BYTES : THUMB_MAX_BYTES)) {
-        continue;
-      }
-      values[wanted[i].index] = "data:" + String(ct).split(";")[0].trim().toLowerCase() +
-        ";base64," + Utilities.base64Encode(bytes);
     }
   }
 

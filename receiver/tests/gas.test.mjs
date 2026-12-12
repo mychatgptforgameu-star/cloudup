@@ -147,10 +147,24 @@ function setup(prelude = SECRET_LINE) {
     CacheService: {
       getScriptCache: () => ({
         get: (k) => (cacheMap.has(k) ? cacheMap.get(k) : null),
+        getAll: (keys) => {
+          const hit = {};
+          for (const k of keys) {
+            if (cacheMap.has(k)) hit[k] = cacheMap.get(k);
+          }
+          return hit;
+        },
         put(k, v, ttl) {
           cachePuts.push({ key: k, value: v, ttl });
           cacheMap.set(k, v);
-        }
+        },
+        putAll(values, ttl) {
+          for (const k of Object.keys(values)) {
+            cachePuts.push({ key: k, value: values[k], ttl });
+            cacheMap.set(k, values[k]);
+          }
+        },
+        remove: (k) => cacheMap.delete(k)
       })
     },
     PropertiesService: {
@@ -706,7 +720,7 @@ test("S6 nextPageToken is passed back and returned", () => {
   const b = h.list().body;
   assert.equal(b.nextPageToken, "P2");
   h.list({ pageToken: "P2" });
-  assert.ok(h.fetchCalls[1].url.includes("pageToken=P2"));
+  assert.ok(h.fetchCalls[h.fetchCalls.length - 1].url.includes("pageToken=P2"));
 });
 
 test("S7 bad page tokens are bad_page", () => {
@@ -1130,4 +1144,203 @@ test("Z1 a Drive throw whose text holds the token answers exactly server", () =>
   };
   const r = h.postLink("FILE000027", ticketOf("FILE000027"));
   assert.equal(r.text, '{"ok":false,"error":"server"}');
+});
+
+// --- login root listing (S1) ----------------------------------------------
+
+test("R1 login carries the exact root listing and keeps the token fields", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 200, {
+    files: [
+      { id: "EEEEEEEEEE", name: "d", mimeType: "application/vnd.google-apps.folder" },
+      { id: "FFFFFFFFF0", name: "f.jpg", mimeType: "image/jpeg", size: "9", hasThumbnail: true }
+    ],
+    nextPageToken: "PN"
+  });
+  const b = h.login(PASSWORD).body;
+  assert.equal(b.ok, true);
+  assert.match(b.token, /^v1\.\d{13}\.[0-9a-f]{64}$/);
+  assert.equal(b.expiresAt, NOW + 2592000000);
+  assert.equal(b.root.ok, true);
+  assert.equal(b.root.folderId, root.id);
+  assert.equal(b.root.nextPageToken, "PN");
+  assert.deepEqual(b.root.items.map((i) => i.id), ["EEEEEEEEEE", "FFFFFFFFF0"]);
+  assert.deepEqual(b.root.items.map((i) => i.kind), ["folder", "file"]);
+  assert.deepEqual(b.root.items.map((i) => i.size), [null, 9]);
+  assert.equal(b.root.items[0].t, ticketOf("EEEEEEEEEE"));
+  assert.equal(b.root.items[1].hasThumb, true);
+  // The same answer a plain root list gives, from the same Drive fetch.
+  const listed = h.list().body;
+  assert.deepEqual(listed, b.root);
+});
+
+test("R2 login on a missing root answers the empty root and creates nothing", () => {
+  const h = setup();
+  const b = h.login(PASSWORD).body;
+  assert.equal(b.ok, true);
+  assert.deepEqual(b.root, { ok: true, folderId: null, items: [], nextPageToken: null });
+  assert.equal(h.created.length, 0);
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("R3 a failing root listing still returns the token with an error root", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 500, {});
+  const b = h.login(PASSWORD).body;
+  assert.equal(b.ok, true);
+  assert.match(b.token, /^v1\./);
+  assert.deepEqual(b.root, { ok: false, error: "drive_500" });
+});
+
+// --- root id cache (S2) ---------------------------------------------------
+
+test("R4 the second root list uses the cached id and skips the lookup", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 200, { files: [{ id: "GGGGGGGGGG", name: "g", mimeType: "application/vnd.google-apps.folder" }] });
+  assert.equal(h.list().body.ok, true);
+  assert.deepEqual(h.cachePuts.filter((p) => p.key === "root_id"),
+    [{ key: "root_id", value: root.id, ttl: 21600 }]);
+  // A root folder that no longer answers the by-name lookup.
+  h.ctx.DriveApp.getRootFolder = () => ({
+    getFoldersByName: () => ({ hasNext: () => false, next: () => null })
+  });
+  const b = h.list().body;
+  assert.equal(b.ok, true);
+  assert.deepEqual(b.items.map((i) => i.id), ["GGGGGGGGGG"]);
+  const n = h.fetchCalls.length;
+  assert.ok(decodeURIComponent(h.fetchCalls[n - 1].url).includes("'" + root.id + "' in parents"));
+});
+
+test("R5 a cached id that 404s falls back to the lookup and refreshes the key", () => {
+  const h = setup();
+  const fresh = h.seedRoot();
+  h.cacheMap.set("root_id", "DELETED000");
+  h.driveAnswer("DELETED000", 404, {});
+  h.driveAnswer(fresh.id, 200, { files: [{ id: "HHHHHHHHHH", name: "h.jpg", mimeType: "image/jpeg" }] });
+  const b = h.list().body;
+  assert.equal(b.ok, true);
+  assert.equal(b.folderId, fresh.id);
+  assert.deepEqual(b.items.map((i) => i.id), ["HHHHHHHHHH"]);
+  assert.equal(h.cacheMap.get("root_id"), fresh.id);
+  assert.ok(h.fetchCalls.some((c) => decodeURIComponent(c.url).includes("DELETED000")));
+  assert.ok(decodeURIComponent(h.fetchCalls[h.fetchCalls.length - 1].url).includes("'" + fresh.id + "' in parents"));
+});
+
+test("R6 a stale cached id and a missing root answer empty, drop the key, create nothing", () => {
+  const h = setup();
+  h.cacheMap.set("root_id", "DELETED000");
+  h.driveAnswer("DELETED000", 404, {});
+  const b = h.list().body;
+  assert.deepEqual(b, { ok: true, folderId: null, items: [], nextPageToken: null });
+  assert.equal(h.cacheMap.has("root_id"), false);
+  assert.equal(h.created.length, 0);
+});
+
+test("R7 the cached id is not consulted for a folderId list", () => {
+  const h = setup();
+  const folder = h.seed("root", "day");
+  h.cacheMap.set("root_id", "DELETED000");
+  h.driveAnswer(folder.id, 200, { files: [] });
+  const b = h.post({ action: "list", token: h.token(), folderId: folder.id, t: ticketOf(folder.id) }).body;
+  assert.equal(b.ok, true);
+  assert.equal(b.folderId, folder.id);
+});
+
+// --- thumbnail cache (S3) -------------------------------------------------
+
+test("U1 a cached 320 thumbnail is served with no fetch; the other one is fetched", () => {
+  const h = setup();
+  const a = "FILE000010";
+  const b = "FILE000011";
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b=s220" });
+  h.thumb("https://lh3.googleusercontent.com/b=s320", { bytes: [1, 2, 3] });
+  h.cacheMap.set("th320_" + a, "data:image/jpeg;base64,CACHED");
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]).body;
+  assert.equal(r.ok, true);
+  assert.equal(r.thumbs[a], "data:image/jpeg;base64,CACHED");
+  assert.equal(r.thumbs[b], "data:image/jpeg;base64," + Buffer.from([1, 2, 3]).toString("base64"));
+  assert.equal(h.fetchCalls.length, 2);
+  assert.equal(h.fetchCalls[h.fetchCalls.length - 1].url, "https://lh3.googleusercontent.com/b=s320");
+  assert.deepEqual(h.cachePuts.filter((p) => p.key.indexOf("th320_") === 0).map((p) => p.key),
+    ["th320_" + b]);
+});
+
+test("U2 two hits cost no Drive call at all and keep the every-id answer", () => {
+  const h = setup();
+  const a = "FILE000012";
+  const b = "FILE000013";
+  h.cacheMap.set("th320_" + a, "data:image/jpeg;base64,AA");
+  h.cacheMap.set("th320_" + b, "data:image/jpeg;base64,BB");
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]).body;
+  assert.deepEqual(r, { ok: true, thumbs: { [a]: "data:image/jpeg;base64,AA", [b]: "data:image/jpeg;base64,BB" } });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("U3 a bad ticket is not_found although a value is cached", () => {
+  const h = setup();
+  const a = "FILE000014";
+  h.cacheMap.set("th320_" + a, "data:image/jpeg;base64,AA");
+  assert.deepEqual(h.postThumbs([{ id: a, t: "0".repeat(32) }]).body, { ok: false, error: "not_found" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("U4 a missing or bad token is auth although values are cached", () => {
+  const h = setup();
+  const a = "FILE000015";
+  h.cacheMap.set("th320_" + a, "data:image/jpeg;base64,AA");
+  assert.deepEqual(h.post({ action: "thumbs", files: [{ id: a, t: ticketOf(a) }] }).body,
+    { ok: false, error: "auth" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("U5 a fetched value over 95000 chars is answered but not stored, one at the cap is stored", () => {
+  const h = setup();
+  const big = "FILE000016";
+  const fit = "FILE000017";
+  const primed = "FILE000020";
+  h.fileOf(big, { thumbnailLink: "https://lh3.googleusercontent.com/big=s220" });
+  h.fileOf(fit, { thumbnailLink: "https://lh3.googleusercontent.com/fit=s220" });
+  // 72000 bytes -> 96000 base64 chars + the 23-char prefix: over the cap.
+  h.thumb("https://lh3.googleusercontent.com/big=s320", { bytes: new Array(72000).fill(1) });
+  // 70000 bytes -> 93336 base64 chars + prefix: under the cap.
+  h.thumb("https://lh3.googleusercontent.com/fit=s320", { bytes: new Array(70000).fill(2) });
+  h.cacheMap.set("th320_" + primed, "data:image/jpeg;base64," + "C".repeat(95000 - 23));
+  const r = h.postThumbs([
+    { id: big, t: ticketOf(big) },
+    { id: fit, t: ticketOf(fit) },
+    { id: primed, t: ticketOf(primed) }
+  ]).body;
+  assert.equal(r.ok, true);
+  assert.equal(r.thumbs[big].length, 96000 + 23);
+  assert.equal(r.thumbs[fit].length, 93336 + 23);
+  assert.equal(r.thumbs[primed].length, 95000);
+  assert.deepEqual(h.cachePuts.filter((p) => p.key.indexOf("th320_") === 0).map((p) => p.key),
+    ["th320_" + fit]);
+  assert.ok(h.cachePuts.every((p) => p.value.length <= 95000));
+});
+
+test("U6 a preview is never cached, a list request is", () => {
+  const h = setup();
+  const a = "FILE000018";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h.thumb("https://lh3.googleusercontent.com/a=s1200", { bytes: [9] });
+  h.thumb("https://lh3.googleusercontent.com/a=s320", { bytes: [8] });
+  const p = h.post({ action: "thumbs", token: h.token(), files: [{ id: a, t: ticketOf(a) }], size: 1200 }).body;
+  assert.equal(p.ok, true);
+  assert.equal(h.cachePuts.filter((x) => x.key.indexOf("th320_") === 0).length, 0);
+  h.postThumbs([{ id: a, t: ticketOf(a) }]);
+  assert.equal(h.cachePuts.filter((x) => x.key === "th320_" + a).length, 1);
+});
+
+test("U7 an oversize thumbnail is null and stores nothing", () => {
+  const h = setup();
+  const a = "FILE000019";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h.thumb("https://lh3.googleusercontent.com/a=s320", { bytes: new Array(120001).fill(1) });
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }]).body;
+  assert.equal(r.thumbs[a], null);
+  assert.equal(h.cachePuts.filter((x) => x.key === "th320_" + a).length, 0);
 });

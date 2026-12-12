@@ -61,25 +61,30 @@ function browseItem(id) {
   };
 }
 
+function listAnswer(body) {
+  const folderId = body.folderId || "root";
+  const ids = BROWSER_NODES[folderId];
+  if (!ids) return { ok: false, error: "not_found" };
+  return {
+    ok: true,
+    folderId: folderId === "root" ? null : folderId,
+    items: ids.map(browseItem),
+    nextPageToken: null,
+  };
+}
+
 function browseAnswer(body) {
   if (body.action === "login") {
     const pass = String(body.password || "")
       .toLowerCase()
       .replace(/[\s-]+/g, "");
     if (pass !== "mockpass") return { ok: false, error: "bad_password" };
-    return { ok: true, token: MOCK_TOKEN, expiresAt: 9999999999999 };
+    // S1: the login answer carries the root listing, like the real server.
+    return { ok: true, token: MOCK_TOKEN, expiresAt: 9999999999999, root: listAnswer({}) };
   }
   if (body.token !== MOCK_TOKEN) return { ok: false, error: "auth" };
   if (body.action === "list") {
-    const folderId = body.folderId || "root";
-    const ids = BROWSER_NODES[folderId];
-    if (!ids) return { ok: false, error: "not_found" };
-    return {
-      ok: true,
-      folderId: folderId === "root" ? null : folderId,
-      items: ids.map(browseItem),
-      nextPageToken: null,
-    };
+    return listAnswer(body);
   }
   if (body.action === "thumbs") {
     const preview = body.size === 1200;

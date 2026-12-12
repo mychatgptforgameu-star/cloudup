@@ -3,6 +3,11 @@
 // injected, so the whole model runs under `node --test` without a page.
 
 export const TOKEN_KEY = "cloudup.token";
+export const LISTS_KEY = "cloudup.lists";
+export const THUMBS_KEY = "cloudup.thumbs";
+export const MAX_LIST_CACHE = 30;
+export const MAX_THUMB_CACHE = 200;
+export const THUMB_CACHE_MAX_CHARS = 60000;
 export const THUMB_BATCH = 20;
 export const THUMB_SIZE = 320;
 export const PREVIEW_SIZE = 1200;
@@ -80,6 +85,8 @@ export function createBrowser({ api, storage, onChange }) {
   let token = null;
   // Answer guard: a folder load only lands while its number is the latest.
   let seq = 0;
+  // S5: the newest-day prefetch runs once per login.
+  let prefetched = false;
 
   function readToken() {
     try {
@@ -105,6 +112,100 @@ export function createBrowser({ api, storage, onChange }) {
     }
   }
 
+  // --- client caches (S4) --------------------------------------------------
+  // Listings and list thumbs survive a reload but never a login: both keys are
+  // cleared on logout, on login and on an auth error. Storage errors are
+  // swallowed, so the screen still works with storage blocked.
+  function readMap(key) {
+    try {
+      const raw = storage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeMap(key, map) {
+    try {
+      storage.setItem(key, JSON.stringify(map));
+    } catch {
+      /* quota or private mode: the cache is an extra, not a need */
+    }
+  }
+
+  /** Re-inserts `key` at the end and drops the oldest entries over `max`. */
+  function touchMap(map, key, max) {
+    const value = map[key];
+    delete map[key];
+    map[key] = value;
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length - max; i += 1) delete map[keys[i]];
+  }
+
+  function folderKey(folder) {
+    return folder && folder.id ? folder.id : "";
+  }
+
+  /** The cached listing `{items, nextPageToken}` of a folder, or null. */
+  function cachedList(key) {
+    const map = readMap(LISTS_KEY);
+    const entry = map[key];
+    if (!entry || !Array.isArray(entry.items)) return null;
+    touchMap(map, key, MAX_LIST_CACHE);
+    writeMap(LISTS_KEY, map);
+    return { items: entry.items, nextPageToken: entry.nextPageToken || null };
+  }
+
+  function cacheList(key, items, nextPageToken) {
+    const map = readMap(LISTS_KEY);
+    map[key] = { items, nextPageToken: nextPageToken || null };
+    touchMap(map, key, MAX_LIST_CACHE);
+    writeMap(LISTS_KEY, map);
+  }
+
+  function dropCachedList(key) {
+    const map = readMap(LISTS_KEY);
+    if (!Object.prototype.hasOwnProperty.call(map, key)) return;
+    delete map[key];
+    writeMap(LISTS_KEY, map);
+  }
+
+  function cacheThumbs(values) {
+    const map = readMap(THUMBS_KEY);
+    let any = false;
+    for (const id of Object.keys(values)) {
+      const value = values[id];
+      if (typeof value !== "string" || !value || value.length > THUMB_CACHE_MAX_CHARS) continue;
+      map[id] = value;
+      touchMap(map, id, MAX_THUMB_CACHE);
+      any = true;
+    }
+    if (any) writeMap(THUMBS_KEY, map);
+  }
+
+  /** Puts every cached thumb of `items` into `state.thumbs`. */
+  function hydrateThumbs(items) {
+    const map = readMap(THUMBS_KEY);
+    for (const item of items) {
+      const value = item && map[item.id];
+      if (typeof value === "string" && !state.thumbs.has(item.id)) state.thumbs.set(item.id, value);
+    }
+  }
+
+  function clearCaches() {
+    try {
+      storage.removeItem(LISTS_KEY);
+    } catch {
+      /* storage may be blocked */
+    }
+    try {
+      storage.removeItem(THUMBS_KEY);
+    } catch {
+      /* storage may be blocked */
+    }
+  }
+
   function resetLists() {
     state.items = [];
     state.nextPageToken = null;
@@ -115,6 +216,8 @@ export function createBrowser({ api, storage, onChange }) {
   function failAuth() {
     token = null;
     dropToken();
+    clearCaches();
+    prefetched = false;
     state.view = "login";
     state.busy = false;
     state.error = "auth";
@@ -122,18 +225,23 @@ export function createBrowser({ api, storage, onChange }) {
   }
 
   // One list call. `append` adds to the current items (paging) instead of
-  // replacing them. Resolves to the answer, or null when dropped or failed.
-  async function loadPage(folder, pageToken, append) {
+  // replacing them. `background` is the refresh behind a cached listing: it
+  // keeps the view usable, keeps the cache on a network error, re-renders only
+  // on a change, and drops the folder's cache entry when it is gone.
+  // Resolves to the answer, or null when dropped or failed.
+  async function loadPage(folder, pageToken, append, background) {
     const mine = ++seq;
-    state.busy = true;
-    tick();
+    if (!background) {
+      state.busy = true;
+      tick();
+    }
     let answer;
     try {
       answer = await api.list(token, folder, pageToken === undefined ? null : pageToken);
     } catch {
       if (mine !== seq) return null;
       state.busy = false;
-      state.error = "network";
+      if (!background) state.error = "network";
       tick();
       return null;
     }
@@ -144,19 +252,67 @@ export function createBrowser({ api, storage, onChange }) {
         failAuth();
         return null;
       }
+      if (background && answer && answer.error === "not_found") dropCachedList(folderKey(folder));
       state.error = (answer && answer.error) || "server";
       tick();
       return null;
     }
-    state.items = append ? state.items.concat(answer.items || []) : answer.items || [];
-    state.nextPageToken = answer.nextPageToken || null;
-    tick();
+    if (append) {
+      state.items = state.items.concat(answer.items || []);
+      state.nextPageToken = answer.nextPageToken || null;
+      tick();
+      return answer;
+    }
+    const items = answer.items || [];
+    const next = answer.nextPageToken || null;
+    const changed = !background ||
+      JSON.stringify(items) !== JSON.stringify(state.items) ||
+      next !== state.nextPageToken;
+    if (changed) {
+      state.items = items;
+      state.nextPageToken = next;
+      cacheList(folderKey(folder), items, next);
+      tick();
+    }
     return answer;
   }
 
   function topFolder() {
     const top = state.stack[state.stack.length - 1];
     return top ? { id: top.id, t: top.t } : null;
+  }
+
+  /**
+   * S5: quietly put the listing of `folder` (the newest day) in the cache, once
+   * per login. Bypasses the view and the answer guard.
+   */
+  async function prefetch(folder) {
+    if (prefetched || !folder) return;
+    prefetched = true;
+    let answer;
+    try {
+      answer = await api.list(token, { id: folder.id, t: folder.t }, null);
+    } catch {
+      return;
+    }
+    if (!answer || answer.ok !== true) return;
+    cacheList(folder.id, answer.items || [], answer.nextPageToken || null);
+  }
+
+  /** First folder of the current items, for S5. */
+  function firstFolder() {
+    return state.items.find((item) => item && item.kind === "folder") || null;
+  }
+
+  /** Shows a cached listing at once (S4); the caller then refreshes it. */
+  function showCached(key) {
+    const cached = cachedList(key);
+    if (!cached) return false;
+    state.items = cached.items;
+    state.nextPageToken = cached.nextPageToken;
+    hydrateThumbs(cached.items);
+    tick();
+    return true;
   }
 
   async function start() {
@@ -168,8 +324,11 @@ export function createBrowser({ api, storage, onChange }) {
     }
     state.view = "list";
     state.error = null;
-    tick();
-    await loadPage(null, null, false);
+    prefetched = false;
+    const fromCache = showCached("");
+    if (!fromCache) tick();
+    const answer = await loadPage(null, null, false, fromCache);
+    if (answer) await prefetch(firstFolder());
   }
 
   async function login(password) {
@@ -193,20 +352,34 @@ export function createBrowser({ api, storage, onChange }) {
     }
     token = answer.token;
     writeToken(answer.token);
+    clearCaches();
+    prefetched = false;
+    previews.clear();
     state.view = "list";
     state.stack = [];
     state.error = null;
     resetLists();
-    tick();
-    await loadPage(null, null, false);
+    const root = answer.root;
+    if (root && root.ok === true) {
+      // S1: the login answer already holds the root; no second call.
+      state.items = root.items || [];
+      state.nextPageToken = root.nextPageToken || null;
+      cacheList("", state.items, state.nextPageToken);
+      tick();
+    } else {
+      tick();
+      await loadPage(null, null, false, false);
+    }
+    await prefetch(firstFolder());
   }
 
   async function open(item) {
     state.stack.push({ id: item.id, t: item.t, name: item.name });
     state.error = null;
     resetLists();
-    tick();
-    await loadPage({ id: item.id, t: item.t }, null, false);
+    const fromCache = showCached(item.id);
+    if (!fromCache) tick();
+    await loadPage({ id: item.id, t: item.t }, null, false, fromCache);
   }
 
   async function up() {
@@ -214,8 +387,10 @@ export function createBrowser({ api, storage, onChange }) {
     state.stack.pop();
     state.error = null;
     resetLists();
-    tick();
-    await loadPage(topFolder(), null, false);
+    const top = topFolder();
+    const fromCache = showCached(folderKey(top));
+    if (!fromCache) tick();
+    await loadPage(top, null, false, fromCache);
     return true;
   }
 
@@ -228,8 +403,18 @@ export function createBrowser({ api, storage, onChange }) {
     const wanted = state.items.filter(
       (item) => item && item.kind === "file" && item.hasThumb && !state.thumbs.has(item.id),
     );
+    if (wanted.length === 0) return;
+    // S4: cached thumbs render without a call; only the rest is fetched.
+    const map = readMap(THUMBS_KEY);
+    const missing = [];
+    for (const item of wanted) {
+      const value = map[item.id];
+      if (typeof value === "string") state.thumbs.set(item.id, value);
+      else missing.push(item);
+    }
+    if (state.thumbs.size > 0) tick();
     const mine = seq;
-    for (const batch of chunk(wanted, THUMB_BATCH)) {
+    for (const batch of chunk(missing, THUMB_BATCH)) {
       if (mine !== seq) return;
       let answer;
       try {
@@ -244,9 +429,14 @@ export function createBrowser({ api, storage, onChange }) {
         return;
       }
       const got = answer.thumbs || {};
+      const store = {};
       for (const item of batch) {
-        if (Object.prototype.hasOwnProperty.call(got, item.id)) state.thumbs.set(item.id, got[item.id]);
+        if (Object.prototype.hasOwnProperty.call(got, item.id)) {
+          state.thumbs.set(item.id, got[item.id]);
+          if (typeof got[item.id] === "string") store[item.id] = got[item.id];
+        }
       }
+      cacheThumbs(store);
       tick();
     }
   }
@@ -304,6 +494,9 @@ export function createBrowser({ api, storage, onChange }) {
   function logout() {
     token = null;
     dropToken();
+    clearCaches();
+    prefetched = false;
+    previews.clear();
     state.view = "login";
     state.busy = false;
     state.error = null;

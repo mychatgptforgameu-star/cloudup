@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { login, listFolder, fetchThumbs, getLink } from "../server.js";
-import { TOKEN_KEY, THUMB_BATCH, THUMB_SIZE, PREVIEW_SIZE, formatSize, chunk, errorText, fileKind, createBrowser } from "../browse.js";
+import { TOKEN_KEY, LISTS_KEY, THUMBS_KEY, THUMB_BATCH, THUMB_SIZE, PREVIEW_SIZE, formatSize, chunk, errorText, fileKind, createBrowser } from "../browse.js";
 import { createFetch } from "../mock.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
@@ -511,4 +511,320 @@ test("X4 mock thumbs take size 320 and 1200 and reject other sizes or two files 
   assert.deepEqual(bad, { ok: false, error: "bad_request" });
   const two = await fetchThumbs({ endpoint: MOCK_ENDPOINT, fetchFn, token, files: [file, file], size: 1200 });
   assert.deepEqual(two, { ok: false, error: "bad_request" });
+});
+
+// --- S1: login brings the root --------------------------------------------
+
+test("M17 login uses the returned root and sends no list call", async () => {
+  const api = fakeApi({
+    login: async () => ({ ok: true, token: TOKEN, expiresAt: 1, root: answer({ items: [fileItem("A")] }) }),
+  });
+  const browser = browserFor(api, fakeStorage());
+  await browser.login("pw");
+  assert.deepEqual(api.calls.list, []);
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A"]);
+  assert.equal(browser.state.view, "list");
+});
+
+test("M18 a login answer without root still lists the root, as an old server does", async () => {
+  const api = fakeApi();
+  const browser = browserFor(api, fakeStorage());
+  await browser.login("pw");
+  assert.deepEqual(api.calls.list, [[TOKEN, null, null]]);
+});
+
+test("M19 a root error payload falls back to a list call", async () => {
+  const api = fakeApi({
+    login: async () => ({ ok: true, token: TOKEN, expiresAt: 1, root: { ok: false, error: "drive_500" } }),
+  });
+  const browser = browserFor(api, fakeStorage());
+  await browser.login("pw");
+  assert.equal(api.calls.list.length, 1);
+  assert.deepEqual(browser.state.items, []);
+});
+
+// --- S4: the client cache --------------------------------------------------
+
+const LISTS = LISTS_KEY;
+const THUMBS = THUMBS_KEY;
+
+function listOfEntry(ids) {
+  return JSON.stringify({ "": { items: ids.map((id) => fileItem(id)), nextPageToken: null } });
+}
+
+test("M20 a cached root renders at once, then a change from the server re-renders", async () => {
+  const slow = deferred();
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return slow.promise;
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [LISTS]: listOfEntry(["OLD"]) });
+  const browser = browserFor(api, storage);
+  const started = browser.start();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["OLD"]);
+  assert.equal(browser.state.busy, false);
+  assert.equal(api.calls.list.length, 1, "the refresh is already running");
+  const before = browser.changes();
+  slow.resolve(answer({ items: [fileItem("NEW")] }));
+  await started;
+  assert.ok(browser.changes() > before, "a change re-renders");
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["NEW"]);
+  assert.deepEqual(JSON.parse(storage.map.get(LISTS))[""].items.map((i) => i.id), ["NEW"]);
+});
+
+test("M21 a refresh with the same items keeps the shown array and counts no change", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const api = fakeApi({
+    list: async () => {
+      await gate;
+      return answer({ items: [fileItem("SAME")] });
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [LISTS]: listOfEntry(["SAME"]) });
+  const browser = browserFor(api, storage);
+  const started = browser.start();
+  await new Promise((r) => setTimeout(r, 0));
+  const shown = browser.state.items;
+  const before = browser.changes();
+  release();
+  await started;
+  assert.equal(browser.state.items, shown, "the cached array stays");
+  assert.equal(browser.changes(), before, "no re-render");
+});
+
+test("M22 a network error on the refresh keeps the cache and shows no error", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const api = fakeApi({
+    list: async () => {
+      await gate;
+      throw new Error("offline");
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [LISTS]: listOfEntry(["OLD"]) });
+  const browser = browserFor(api, storage);
+  const started = browser.start();
+  await new Promise((r) => setTimeout(r, 0));
+  release();
+  await started;
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["OLD"]);
+  assert.equal(browser.state.error, null);
+});
+
+test("M23 not_found on the refresh drops that folder's cache entry and shows the error", async () => {
+  const api = fakeApi({
+    list: async (token, folder) =>
+      (folder ? { ok: false, error: "not_found" } : answer({ items: [fileItem("OLD")] })),
+  });
+  const storage = fakeStorage({
+    [TOKEN_KEY]: TOKEN,
+    [LISTS]: JSON.stringify({ "": { items: [fileItem("OLD")], nextPageToken: null }, F1: { items: [], nextPageToken: null } }),
+  });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  assert.equal(browser.state.error, null, "root refresh answered ok");
+  assert.ok(JSON.parse(storage.map.get(LISTS))[""], "the root entry stays");
+  await browser.open({ id: "F1", t: "tf", name: "sub" });
+  assert.equal(browser.state.error, "not_found");
+  assert.equal(Object.prototype.hasOwnProperty.call(JSON.parse(storage.map.get(LISTS)), "F1"), false);
+});
+
+test("M24 an auth error on the refresh clears both keys and shows login", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const api = fakeApi({
+    list: async () => {
+      await gate;
+      return { ok: false, error: "auth" };
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [LISTS]: listOfEntry(["OLD"]), [THUMBS]: "{}" });
+  const browser = browserFor(api, storage);
+  const started = browser.start();
+  await new Promise((r) => setTimeout(r, 0));
+  release();
+  await started;
+  assert.equal(storage.map.has(LISTS), false);
+  assert.equal(storage.map.has(THUMBS), false);
+  assert.equal(browser.state.view, "login");
+});
+
+test("M25 open and up render the cached folder before the answer", async () => {
+  const slow = deferred();
+  const storage = fakeStorage({
+    [TOKEN_KEY]: TOKEN,
+    [LISTS]: JSON.stringify({ "": { items: [], nextPageToken: null }, F1: { items: [fileItem("SUB")], nextPageToken: null } }),
+  });
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      if (folder && folder.id === "F1") return slow.promise;
+      return answer();
+    },
+  });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  const opening = browser.open({ id: "F1", t: "tf", name: "sub" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["SUB"]);
+  slow.resolve(answer({ items: [fileItem("SUB")] }));
+  await opening;
+  const back = browser.up();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(browser.state.stack, []);
+  await back;
+});
+
+test("M26 more past the cached first page still appends", async () => {
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      if (pageToken === "P2") return answer({ items: [fileItem("B")] });
+      return answer({ items: [fileItem("A")], nextPageToken: "P2" });
+    },
+  });
+  const storage = fakeStorage({
+    [TOKEN_KEY]: TOKEN,
+    [LISTS]: JSON.stringify({ "": { items: [fileItem("A")], nextPageToken: "P2" } }),
+  });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  await browser.more();
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A", "B"]);
+});
+
+test("M27 logout and a new login clear both cache keys", async () => {
+  const api = fakeApi();
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [LISTS]: listOfEntry(["A"]), [THUMBS]: '{"A":"data:image/jpeg;base64,AA"}' });
+  const browser = browserFor(api, storage);
+  browser.logout();
+  assert.equal(storage.map.has(LISTS), false);
+  assert.equal(storage.map.has(THUMBS), false);
+  storage.map.set(LISTS, listOfEntry(["B"]));
+  storage.map.set(THUMBS, "{}");
+  await browser.login("pw");
+  assert.equal(storage.map.has(LISTS), true, "the fresh login writes its own root");
+  assert.deepEqual(JSON.parse(storage.map.get(LISTS))[""].items, []);
+});
+
+test("M28 a storage setItem that throws is ignored", async () => {
+  const api = fakeApi();
+  const base = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const storage = { ...base, setItem: () => { throw new Error("quota"); } };
+  const browser = browserFor(api, storage);
+  await browser.start();
+  assert.equal(browser.state.view, "list");
+  assert.equal(browser.state.error, null);
+});
+
+test("M29 the list cache keeps at most 30 folders, oldest out", async () => {
+  const api = fakeApi();
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const browser = browserFor(api, storage);
+  for (let i = 0; i < 32; i += 1) {
+    await browser.open({ id: "F" + String(i).padStart(3, "0"), t: "t", name: "n" });
+  }
+  const map = JSON.parse(storage.map.get(LISTS) || "{}");
+  assert.ok(Object.keys(map).length <= 30);
+  assert.equal(Object.prototype.hasOwnProperty.call(map, "F000"), false, "the oldest went");
+});
+
+test("M30 cached thumbs render without a call and are stored under the cap only", async () => {
+  const api = fakeApi({
+    list: async () => answer({ items: [fileItem("A"), fileItem("B"), fileItem("C")] }),
+    thumbs: async (token, files) => {
+      api.calls.thumbs.push([token, files]);
+      const big = "data:image/jpeg;base64," + "X".repeat(60000);
+      const thumbs = {};
+      for (const f of files) thumbs[f.id] = f.id === "B" ? "data:image/jpeg;base64,BB" : big;
+      return { ok: true, thumbs };
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN, [THUMBS]: '{"A":"data:image/jpeg;base64,AA"}' });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  await browser.loadThumbs();
+  assert.deepEqual(api.calls.thumbs[0][1].map((f) => f.id), ["B", "C"], "A came from the cache");
+  assert.equal(browser.state.thumbs.get("A"), "data:image/jpeg;base64,AA");
+  const stored = JSON.parse(storage.map.get(THUMBS));
+  assert.equal(stored.A, "data:image/jpeg;base64,AA");
+  assert.equal(stored.B, "data:image/jpeg;base64,BB");
+  assert.equal(Object.prototype.hasOwnProperty.call(stored, "C"), false, "over the cap: not stored");
+});
+
+// --- S5: prefetch ----------------------------------------------------------
+
+test("M31 the first root folder is listed in the background into the cache", async () => {
+  const api = fakeApi({
+    login: async () => ({
+      ok: true,
+      token: TOKEN,
+      expiresAt: 1,
+      root: answer({ items: [fileItem("F1", { kind: "folder", mimeType: FOLDER_MIME, hasThumb: false })] }),
+    }),
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("IN")] });
+    },
+  });
+  const storage = fakeStorage();
+  const browser = browserFor(api, storage);
+  await browser.login("pw");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(api.calls.list, [[TOKEN, { id: "F1", t: "tF1" }]]);
+  assert.deepEqual(JSON.parse(storage.map.get(LISTS)).F1.items.map((i) => i.id), ["IN"]);
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["F1"], "the view did not change");
+});
+
+test("M32 the prefetch runs once per login", async () => {
+  const api = fakeApi({
+    login: async () => ({
+      ok: true,
+      token: TOKEN,
+      expiresAt: 1,
+      root: answer({ items: [fileItem("F1", { kind: "folder", mimeType: FOLDER_MIME, hasThumb: false })] }),
+    }),
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer();
+    },
+  });
+  const browser = browserFor(api, fakeStorage());
+  await browser.login("pw");
+  await new Promise((r) => setTimeout(r, 0));
+  await browser.login("pw");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(api.calls.list.length, 2);
+});
+
+test("M33 a failing prefetch is silent and caches nothing", async () => {
+  const api = fakeApi({
+    login: async () => ({
+      ok: true,
+      token: TOKEN,
+      expiresAt: 1,
+      root: answer({ items: [fileItem("F1", { kind: "folder", mimeType: FOLDER_MIME, hasThumb: false })] }),
+    }),
+    list: async () => {
+      throw new Error("offline");
+    },
+  });
+  const storage = fakeStorage();
+  const browser = browserFor(api, storage);
+  await browser.login("pw");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(Object.keys(JSON.parse(storage.map.get(LISTS))), [""]);
+  assert.equal(browser.state.error, null);
+});
+
+test("X5 mock login carries the same root a list call answers", async () => {
+  const fetchFn = createFetch();
+  const data = await login({ endpoint: MOCK_ENDPOINT, fetchFn, password: "mock-pass" });
+  const root = await listFolder({ endpoint: MOCK_ENDPOINT, fetchFn, token: data.token, folder: null, pageToken: null });
+  assert.deepEqual(data.root, root);
+  assert.equal(data.root.items.filter((item) => item.kind === "folder").length, 2);
 });
