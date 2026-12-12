@@ -18,7 +18,7 @@ Updated: 2026-12-12 05:50
 - `ทดสอบระบบ/` (2 web tests), `apptest/` (2 empty `file-0` from the pre-fix run), `apptest2/`, `apptest2 to/` (app tests). `ไม่ระบุชื่อ/Screenshot_...` is the owner's own phone test. Owner may delete; never delete without asking.
 
 ## Next steps
-1. Owner decides how the APK reaches phones (Drive share link or file host) — sending it off the machine needs the owner's OK.
+1. APK delivered 12-12 11:55 (owner picked file host): https://gofile.io/d/Mib745xl (guest upload, md5 d8b21b55...; response incl. guestToken for deletion in `builds/gofile-upload.json`, gitignored, never print). Wait for the owner's real-phone test; gofile guest files can expire when not downloaded.
 2. Owner phone test: install (allow "unknown apps"), pick photos, check speed. Release key: debug keystore of this PC (`~/.android/debug.keystore`); updates must be built here or users reinstall.
 
 ## Open problems
