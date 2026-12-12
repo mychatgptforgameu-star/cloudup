@@ -12,7 +12,6 @@ import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } f
 import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
 
 const DONE_KEY = "cloudup.done";
-const SENDER_KEY = "cloudup.sender";
 const MOCK_ENDPOINT = "https://script.google.com/macros/s/MOCK/exec";
 const MAX_CONCURRENT = 3;
 const MOCK = /(?:^|[?&])mock=1(?:&|$)/.test(window.location.search);
@@ -41,7 +40,6 @@ const usedResumeKeys = new Set();
 const els = {
   notice: $("notice"),
   mainScreen: $("main-screen"),
-  senderInput: $("sender-input"),
   mediaInput: $("media-input"),
   fileInput: $("file-input"),
   pickMedia: $("pick-media"),
@@ -149,22 +147,6 @@ function cacheKey(key) {
       list.push(key);
       window.localStorage.setItem(DONE_KEY, JSON.stringify(list.slice(-2000)));
     }
-  } catch {
-    /* storage may be blocked */
-  }
-}
-
-function readSender() {
-  try {
-    return String(window.localStorage.getItem(SENDER_KEY) || "").trim();
-  } catch {
-    return "";
-  }
-}
-
-function saveSender(value) {
-  try {
-    window.localStorage.setItem(SENDER_KEY, value);
   } catch {
     /* storage may be blocked */
   }
@@ -538,7 +520,6 @@ async function runItem(item) {
           fileName: item.file.name,
           mimeType: item.file.type || "application/octet-stream",
           size: item.file.size,
-          sender: readSender(),
         }),
       onSession: (url) => {
         if (rkey && fp) saveEntry(storage, rkey, { url, size: item.file.size, name: item.file.name, fp });
@@ -667,11 +648,6 @@ async function boot() {
   const waiting = Object.keys(readLedger(storage, Date.now())).length;
   if (waiting > 0) els.statusLine.textContent = `ค้าง ${waiting} ไฟล์ · เลือกไฟล์เดิมเพื่อส่งต่อ`;
   applyRoute();
-}
-
-if (els.senderInput) {
-  els.senderInput.value = readSender();
-  els.senderInput.addEventListener("input", () => saveSender(els.senderInput.value));
 }
 
 if (els.pickMedia) els.pickMedia.addEventListener("click", () => els.mediaInput.click());
