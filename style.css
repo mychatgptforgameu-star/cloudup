@@ -486,18 +486,6 @@ body[data-state="done"] .total {
   cursor: pointer;
 }
 
-/* footer ----------------------------------------------------------------- */
-.app-footer {
-  margin-top: 24px;
-  color: var(--muted);
-  font-size: 0.8rem;
-  text-align: center;
-}
-
-.app-footer a {
-  color: var(--accent);
-}
-
 /* files screen ----------------------------------------------------------- */
 #open-files {
   width: 100%;
