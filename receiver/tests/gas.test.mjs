@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
@@ -12,16 +13,58 @@ const UPLOAD_URL =
   "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size";
 const TOKEN = "TOKEN123";
 const ORIGIN = "https://mychatgptforgameu-star.github.io";
+const ROOT_NAME = "อัปจากมือถือ";
+const DRIVE = "https://www.googleapis.com/drive/v3";
+const BEARER = "Bearer " + TOKEN;
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const META_FIELDS = encodeURIComponent("id,thumbnailLink,trashed");
 
-function setup() {
+const SALT = "00112233445566778899aabbccddeeff";
+const TOKEN_KEY = "ab".repeat(32);
+const PASSWORD = "test-pass-1234";
+const NOW = 1700000000000;
+const normTest = (s) => String(s).toLowerCase().replace(/[\s-]+/g, "");
+const PASS_HASH = crypto.createHmac("sha256", SALT).update(normTest(PASSWORD), "utf8").digest("hex");
+const SECRET_LINE = 'const CLOUDUP_SECRET = Object.freeze({ v: 1, salt: "' + SALT +
+  '", passHash: "' + PASS_HASH + '", tokenKey: "' + TOKEN_KEY + '" });';
+const ticketOf = (id) =>
+  crypto.createHmac("sha256", TOKEN_KEY).update("id." + id, "utf8").digest("hex").slice(0, 32);
+
+function setup(prelude = SECRET_LINE) {
   const folders = [];
   const hash = new Map();
   const created = [];
   const fetchCalls = [];
   const consoleErrors = [];
   const lock = { waits: [], released: 0 };
-  const state = { lockThrows: false, createThrows: false, respond: null };
+  const cachePuts = [];
+  const cacheMap = new Map();
+  const props = new Map();
+  const propWrites = [];
+  const fileRoutes = new Map();
+  const thumbRoutes = new Map();
+  const permLog = [];
+  const state = {
+    lockThrows: false,
+    createThrows: false,
+    respond: null,
+    driveList: new Map(),
+    nowMs: NOW,
+    permStatus: 200,
+    permThrows: false,
+    delStatus: 204,
+    propGetsThrow: false
+  };
   const out = { text: null };
+
+  function resOf(status, body, headers, bytes) {
+    return {
+      getResponseCode: () => status,
+      getContentText: () => (body === undefined ? "" : typeof body === "string" ? body : JSON.stringify(body)),
+      getHeaders: () => headers || {},
+      getContent: () => bytes || []
+    };
+  }
 
   function makeFolder(id, name, parentId) {
     return {
@@ -40,7 +83,7 @@ function setup() {
       },
       createFolder(n) {
         if (state.createThrows) throw new Error("create failed");
-        const f = makeFolder("f" + folders.length, n, id);
+        const f = makeFolder("f" + String(folders.length).padStart(10, "0"), n, id);
         folders.push(f);
         created.push(f);
         return f;
@@ -58,12 +101,71 @@ function setup() {
     UrlFetchApp: {
       fetch(url, opts) {
         fetchCalls.push({ url, opts });
-        if (state.respond) return state.respond();
+        if (state.respond) return state.respond(url, opts);
+        if (url.indexOf("https://www.googleapis.com/drive/v3/") === 0) {
+          const method = (opts && opts.method) || "get";
+          const permM = /\/files\/([^/?]+)\/permissions(?:\/([^/?]+))?/.exec(url);
+          if (permM) {
+            const fileId = decodeURIComponent(permM[1]);
+            if (permM[2]) {
+              permLog.push({ kind: "delete", id: fileId, permId: decodeURIComponent(permM[2]) });
+              return resOf(state.delStatus, {});
+            }
+            if (state.permThrows) throw new Error("perm failed");
+            permLog.push({
+              kind: "create",
+              id: fileId,
+              payload: opts && opts.payload,
+              contentType: opts && opts.contentType,
+              headers: (opts && opts.headers) || {},
+              propsAtPost: new Map(props)
+            });
+            return resOf(state.permStatus, { id: "anyonePerm1", type: "anyone" });
+          }
+          const fileM = /\/files\/([^/?]+)\?/.exec(url);
+          if (fileM) {
+            const entry = fileRoutes.get(decodeURIComponent(fileM[1])) || { status: 404, body: {} };
+            return resOf(entry.status, entry.body, entry.headers, entry.bytes);
+          }
+          const m = /'([^']+)' in parents/.exec(decodeURIComponent(url));
+          const entry = state.driveList.get(m ? m[1] : "") || { status: 200, body: { files: [] } };
+          return resOf(entry.status, entry.body);
+        }
+        if (thumbRoutes.has(url)) {
+          const t = thumbRoutes.get(url);
+          return resOf(t.status, "", t.headers, t.bytes);
+        }
         return {
           getResponseCode: () => 200,
           getHeaders: () => ({ Location: "https://upload.test/LOC1" })
         };
+      },
+      fetchAll(reqs) {
+        return reqs.map((r) => sandbox.UrlFetchApp.fetch(r.url, r));
       }
+    },
+    CacheService: {
+      getScriptCache: () => ({
+        get: (k) => (cacheMap.has(k) ? cacheMap.get(k) : null),
+        put(k, v, ttl) {
+          cachePuts.push({ key: k, value: v, ttl });
+          cacheMap.set(k, v);
+        }
+      })
+    },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperty: (k) => (props.has(k) ? props.get(k) : null),
+        setProperty: (k, v) => {
+          props.set(k, String(v));
+          propWrites.push({ key: k, value: String(v) });
+        },
+        deleteProperty: (k) => props.delete(k),
+        getProperties: () => {
+          if (state.propGetsThrow) throw new Error("props failed");
+          return Object.fromEntries(props);
+        }
+      })
     },
     ScriptApp: { getOAuthToken: () => TOKEN },
     LockService: {
@@ -94,14 +196,28 @@ function setup() {
       },
       MimeType: { JSON: "application/json" }
     },
-    Utilities: { formatDate: () => "2026-12-12" },
+    Utilities: {
+      formatDate: () => "2026-12-12",
+      computeHmacSha256Signature(value, key) {
+        const dig = crypto.createHmac("sha256", key).update(String(value), "utf8").digest();
+        return Array.from(dig, (b) => (b > 127 ? b - 256 : b));
+      },
+      base64Encode(bytes) {
+        return Buffer.from(Array.from(bytes, (b) => b & 255)).toString("base64");
+      },
+      Charset: { UTF_8: "UTF-8" }
+    },
     console: {
       error: (m) => consoleErrors.push(String(m)),
       log: () => {}
     }
   };
   vm.createContext(sandbox);
+  if (prelude) {
+    vm.runInContext(prelude, sandbox, { filename: "secret.js" });
+  }
   vm.runInContext(code, sandbox, { filename: "Code.js" });
+  sandbox.nowMs_ = () => state.nowMs;
 
   function post(body) {
     const e = body === undefined ? undefined : { postData: { contents: JSON.stringify(body) } };
@@ -110,12 +226,91 @@ function setup() {
   }
 
   function seed(parentId, name) {
-    const f = makeFolder("s" + folders.length, name, parentId);
+    const f = makeFolder("s" + String(folders.length).padStart(10, "0"), name, parentId);
     folders.push(f);
     return f;
   }
 
-  return { ctx: sandbox, hash, post, seed, created, fetchCalls, consoleErrors, lock, state };
+  function login(password) {
+    return post({ action: "login", password });
+  }
+
+  function token() {
+    return login(PASSWORD).body.token;
+  }
+
+  function list(over = {}) {
+    return post({ action: "list", token: token(), ...over });
+  }
+
+  function driveAnswer(parentId, status, body) {
+    state.driveList.set(parentId, { status, body });
+  }
+
+  function seedRoot() {
+    return seed("root", ROOT_NAME);
+  }
+
+  function fileOf(id, over = {}) {
+    fileRoutes.set(id, {
+      status: 200,
+      body: {
+        id,
+        name: "x.jpg",
+        mimeType: "image/jpeg",
+        size: "100",
+        trashed: false,
+        webContentLink: "https://drive.google.com/uc?id=" + id,
+        permissions: [],
+        ...over
+      }
+    });
+  }
+
+  function fileStatus(id, status, body = {}) {
+    fileRoutes.set(id, { status, body });
+  }
+
+  function thumb(url, over = {}) {
+    thumbRoutes.set(url, { status: 200, headers: { "Content-Type": "image/jpeg" }, bytes: [1, 2, 3], ...over });
+  }
+
+  function postThumbs(entries) {
+    return post({ action: "thumbs", token: token(), files: entries });
+  }
+
+  function postLink(id, t) {
+    return post({ action: "link", token: token(), id, t });
+  }
+
+  return {
+    ctx: sandbox,
+    hash,
+    post,
+    seed,
+    login,
+    token,
+    list,
+    driveAnswer,
+    seedRoot,
+    created,
+    fetchCalls,
+    consoleErrors,
+    lock,
+    state,
+    cachePuts,
+    cacheMap,
+    props,
+    propWrites,
+    fileRoutes,
+    thumbRoutes,
+    permLog,
+    fileOf,
+    fileStatus,
+    thumb,
+    postThumbs,
+    postLink
+  };
 }
 
 const okBody = (over = {}) => ({
@@ -210,7 +405,7 @@ test("malformed JSON is bad_json", () => {
 
 test("wrong action is bad_action", () => {
   const h = setup();
-  assert.deepEqual(h.post(okBody({ action: "list" })).body, { ok: false, error: "bad_action" });
+  assert.deepEqual(h.post(okBody({ action: "nope" })).body, { ok: false, error: "bad_action" });
   assert.equal(h.fetchCalls.length, 0);
 });
 
@@ -333,4 +528,514 @@ test("lock wait timeout yields server", () => {
   h.state.lockThrows = true;
   assert.deepEqual(h.post(okBody()).body, { ok: false, error: "server" });
   assert.equal(h.fetchCalls.length, 0);
+});
+
+// --- login / token (A1) ---
+
+test("L1 login with the password answers a v1 token expiring in 30 days", () => {
+  const h = setup();
+  const b = h.login(PASSWORD).body;
+  assert.equal(b.ok, true);
+  assert.match(b.token, /^v1\.\d{13}\.[0-9a-f]{64}$/);
+  assert.equal(b.expiresAt, NOW + 2592000000);
+});
+
+test("L2 login normalises case, spaces and dashes", () => {
+  const h = setup();
+  assert.equal(h.login("TEST-pass 1234").body.ok, true);
+});
+
+test("L3 wrong password is bad_password and counts one failure with TTL 600", () => {
+  const h = setup();
+  assert.deepEqual(h.login("wrong").body, { ok: false, error: "bad_password" });
+  assert.deepEqual(h.cachePuts, [{ key: "cloudup.lf", value: "1", ttl: 600 }]);
+});
+
+test("L4 short password and missing password are bad_password", () => {
+  const h = setup();
+  assert.deepEqual(h.login("123").body, { ok: false, error: "bad_password" });
+  assert.deepEqual(h.post({ action: "login" }).body, { ok: false, error: "bad_password" });
+});
+
+test("L5 ten failures lock the login until the window passes", () => {
+  const h = setup();
+  for (let i = 0; i < 10; i += 1) h.login("wrong");
+  assert.deepEqual(h.login(PASSWORD).body, { ok: false, error: "locked" });
+  assert.equal(h.cacheMap.get("cloudup.lf"), "10");
+});
+
+test("L6 nine failures still let the right password in", () => {
+  const h = setup();
+  for (let i = 0; i < 9; i += 1) h.login("wrong");
+  assert.equal(h.login(PASSWORD).body.ok, true);
+});
+
+test("L7 without a secret login and list are not_configured", () => {
+  const h = setup("");
+  assert.deepEqual(h.login(PASSWORD).body, { ok: false, error: "not_configured" });
+  assert.deepEqual(h.post({ action: "list", token: "x" }).body, { ok: false, error: "not_configured" });
+});
+
+test("L8 a 129-character password is bad_password and counted", () => {
+  const h = setup();
+  assert.deepEqual(h.login(PASSWORD + "y".repeat(129 - PASSWORD.length)).body,
+    { ok: false, error: "bad_password" });
+  assert.equal(h.cacheMap.get("cloudup.lf"), "1");
+});
+
+// --- token checks (A1) ---
+
+test("T1 list without a token is auth", () => {
+  const h = setup();
+  assert.deepEqual(h.post({ action: "list" }).body, { ok: false, error: "auth" });
+});
+
+test("T2 a flipped signature is auth", () => {
+  const h = setup();
+  const t = h.token();
+  const flipped = t.slice(0, -1) + (t.endsWith("0") ? "1" : "0");
+  assert.deepEqual(h.post({ action: "list", token: flipped }).body, { ok: false, error: "auth" });
+});
+
+test("T3 the token works one ms before expiry and not at expiry", () => {
+  const h = setup();
+  const t = h.token();
+  h.state.nowMs = NOW + 2592000000 - 1;
+  assert.equal(h.post({ action: "list", token: t }).body.ok, true);
+  h.state.nowMs = NOW + 2592000000;
+  assert.deepEqual(h.post({ action: "list", token: t }).body, { ok: false, error: "auth" });
+});
+
+test("T4 changed expiry digits with the old signature are auth", () => {
+  const h = setup();
+  const t = h.token();
+  const m = /^v1\.(\d{13})\./.exec(t);
+  const other = String(Number(m[1]) + 1).padStart(13, "0");
+  assert.deepEqual(h.post({ action: "list", token: t.replace(m[1], other) }).body,
+    { ok: false, error: "auth" });
+});
+
+test("T5 empty, short, numeric and v2 tokens are auth", () => {
+  const h = setup();
+  const t = h.token();
+  const bad = ["", "v1.abc.def", 123, "v2." + t.slice(3)];
+  for (const b of bad) {
+    assert.deepEqual(h.post({ action: "list", token: b }).body, { ok: false, error: "auth" });
+  }
+});
+
+// --- list (A1) ---
+
+test("S1 a missing root folder answers the empty page without creating", () => {
+  const h = setup();
+  assert.deepEqual(h.list().body, { ok: true, folderId: null, items: [], nextPageToken: null });
+  assert.equal(h.created.length, 0);
+  assert.equal(h.lock.waits.length, 0);
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("S2 the root lists its folders with tickets and the right Drive query", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  const one = h.seed(root.id, "b-folder");
+  const two = h.seed(root.id, "a-folder");
+  h.driveAnswer(root.id, 200, {
+    files: [
+      { id: "AAAAAAAAAA", name: "b-folder", mimeType: "application/vnd.google-apps.folder" },
+      { id: "BBBBBBBBBB", name: "a-folder", mimeType: "application/vnd.google-apps.folder" }
+    ]
+  });
+  const b = h.list().body;
+  assert.equal(b.ok, true);
+  assert.equal(b.folderId, root.id);
+  assert.equal(b.items.length, 2);
+  assert.deepEqual(b.items.map((i) => i.kind), ["folder", "folder"]);
+  assert.equal(b.items[0].t, ticketOf("AAAAAAAAAA"));
+  assert.equal(b.items[1].t, ticketOf("BBBBBBBBBB"));
+  assert.match(b.items[0].t, /^[0-9a-f]{32}$/);
+  assert.equal(b.items[0].size, null);
+  assert.equal(b.items[0].hasThumb, false);
+  assert.equal(b.items[0].name, "b-folder");
+  assert.equal(b.items[0].mimeType, "application/vnd.google-apps.folder");
+  const url = decodeURIComponent(h.fetchCalls[0].url);
+  assert.ok(url.includes("q='" + root.id + "' in parents and trashed = false"));
+  assert.ok(url.includes("orderBy=folder,createdTime desc"));
+  assert.ok(url.includes("pageSize=60"));
+  assert.ok(url.includes("fields=nextPageToken,files(id,name,mimeType,size,hasThumbnail)"));
+  assert.equal(h.fetchCalls[0].opts.headers.Authorization, "Bearer " + TOKEN);
+  assert.ok(one.getId() && two.getId());
+});
+
+test("S3 file rows carry numeric size or null and the thumbnail flag", () => {
+  const h = setup();
+  const folder = h.seed("root", "2026-12-12");
+  h.driveAnswer(folder.id, 200, {
+    files: [
+      { id: "CCCCCCCCCC", name: "a.jpg", mimeType: "image/jpeg", size: "5242880", hasThumbnail: true },
+      { id: "DDDDDDDDDD", name: "b.pdf", mimeType: "application/pdf" }
+    ]
+  });
+  const b = h.post({ action: "list", token: h.token(), folderId: folder.id, t: ticketOf(folder.id) }).body;
+  assert.equal(b.ok, true);
+  assert.equal(b.items[0].size, 5242880);
+  assert.equal(b.items[1].size, null);
+  assert.equal(b.items[0].hasThumb, true);
+  assert.equal(b.items[1].hasThumb, false);
+  assert.deepEqual(b.items.map((i) => i.kind), ["file", "file"]);
+});
+
+test("S4 a folder id with a wrong ticket is not_found without a fetch", () => {
+  const h = setup();
+  const b = h.post({ action: "list", token: h.token(), folderId: "AAAAAAAAAA", t: "0".repeat(32) }).body;
+  assert.deepEqual(b, { ok: false, error: "not_found" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("S5 bad folder ids are bad_id", () => {
+  const h = setup();
+  for (const id of ["a/b", "", 5]) {
+    assert.deepEqual(h.post({ action: "list", token: h.token(), folderId: id }).body,
+      { ok: false, error: "bad_id" });
+  }
+});
+
+test("S6 nextPageToken is passed back and returned", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 200, { files: [], nextPageToken: "P2" });
+  const b = h.list().body;
+  assert.equal(b.nextPageToken, "P2");
+  h.list({ pageToken: "P2" });
+  assert.ok(h.fetchCalls[1].url.includes("pageToken=P2"));
+});
+
+test("S7 bad page tokens are bad_page", () => {
+  const h = setup();
+  for (const p of [7, "x".repeat(2001)]) {
+    assert.deepEqual(h.post({ action: "list", token: h.token(), pageToken: p }).body,
+      { ok: false, error: "bad_page" });
+  }
+});
+
+test("S8 a Drive 500 is drive_500", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 500, {});
+  assert.deepEqual(h.list().body, { ok: false, error: "drive_500" });
+});
+
+// --- thumbs (A2) ---
+
+test("N1 thumbs and link without a secret are not_configured", () => {
+  const h = setup("");
+  assert.deepEqual(
+    h.post({ action: "thumbs", token: "x", files: [{ id: "FILE000001", t: "t" }] }).body,
+    { ok: false, error: "not_configured" }
+  );
+  assert.deepEqual(
+    h.post({ action: "link", token: "x", id: "FILE000001", t: "t" }).body,
+    { ok: false, error: "not_configured" }
+  );
+});
+
+test("H1 two thumbnails come back as data URIs fetched with the Bearer header", () => {
+  const h = setup();
+  const a = "FILE000001";
+  const b = "FILE000002";
+  const jpeg = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10];
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a", hasThumbnail: true });
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b", hasThumbnail: true });
+  h.thumb("https://lh3.googleusercontent.com/a", { bytes: jpeg });
+  h.thumb("https://lh3.googleusercontent.com/b", { bytes: jpeg });
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]);
+  const expected = "data:image/jpeg;base64," + Buffer.from(jpeg).toString("base64");
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[a], expected);
+  assert.equal(r.body.thumbs[b], expected);
+  assert.equal(h.fetchCalls.length, 4);
+  assert.equal(h.fetchCalls[0].url, DRIVE + "/files/" + a + "?fields=" + META_FIELDS);
+  assert.equal(h.fetchCalls[2].url, "https://lh3.googleusercontent.com/a");
+  assert.equal(h.fetchCalls[2].opts.headers.Authorization, BEARER);
+  assert.equal(h.fetchCalls[3].opts.headers.Authorization, BEARER);
+});
+
+test("H2 a file without thumbnailLink is null and gets no round-2 request", () => {
+  const h = setup();
+  const a = "FILE000001";
+  h.fileOf(a, { hasThumbnail: false });
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }]);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[a], null);
+  assert.equal(h.fetchCalls.length, 1);
+});
+
+test("H3 21 entries, an empty array and a string are bad_ids", () => {
+  const h = setup();
+  const many = [];
+  for (let i = 0; i < 21; i += 1) {
+    const id = "FILE" + String(i).padStart(6, "0");
+    many.push({ id, t: ticketOf(id) });
+  }
+  assert.deepEqual(h.postThumbs(many).body, { ok: false, error: "bad_ids" });
+  assert.deepEqual(h.postThumbs([]).body, { ok: false, error: "bad_ids" });
+  const h2 = setup();
+  assert.deepEqual(h2.post({ action: "thumbs", token: h2.token(), files: "x" }).body,
+    { ok: false, error: "bad_ids" });
+});
+
+test("H4 one wrong ticket is not_found with no fetch", () => {
+  const h = setup();
+  const ids = ["FILE000001", "FILE000002", "FILE000003"];
+  for (const id of ids) h.fileOf(id, { thumbnailLink: "https://lh3.googleusercontent.com/" + id });
+  const entries = ids.map((id) => ({ id, t: ticketOf(id) }));
+  entries[1].t = "0".repeat(32);
+  assert.deepEqual(h.postThumbs(entries).body, { ok: false, error: "not_found" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("H5 a 403 thumbnail is null while the other is a data URI", () => {
+  const h = setup();
+  const a = "FILE000001";
+  const b = "FILE000002";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a" });
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b" });
+  h.thumb("https://lh3.googleusercontent.com/a", { status: 403, headers: {} });
+  h.thumb("https://lh3.googleusercontent.com/b", { bytes: [1, 2, 3] });
+  const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]);
+  assert.equal(r.body.thumbs[a], null);
+  assert.equal(r.body.thumbs[b], "data:image/jpeg;base64," + Buffer.from([1, 2, 3]).toString("base64"));
+});
+
+test("H6 foreign host, non-image type and 100001 bytes are null; 100000 bytes is a data URI", () => {
+  const h = setup();
+  const ids = ["FILE000011", "FILE000012", "FILE000013", "FILE000014"];
+  h.fileOf(ids[0], { thumbnailLink: "https://evil.example/x.jpg" });
+  h.fileOf(ids[1], { thumbnailLink: "https://lh3.googleusercontent.com/html" });
+  h.thumb("https://lh3.googleusercontent.com/html", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  h.fileOf(ids[2], { thumbnailLink: "https://lh3.googleusercontent.com/big" });
+  h.thumb("https://lh3.googleusercontent.com/big", {
+    bytes: Array.from({ length: 100001 }, (_, i) => i % 256)
+  });
+  const ok100 = Array.from({ length: 100000 }, (_, i) => i % 256);
+  h.fileOf(ids[3], { thumbnailLink: "https://lh3.googleusercontent.com/ok" });
+  h.thumb("https://lh3.googleusercontent.com/ok", { bytes: ok100 });
+  const r = h.postThumbs(ids.map((id) => ({ id, t: ticketOf(id) })));
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[ids[0]], null);
+  assert.ok(!h.fetchCalls.some((c) => c.url === "https://evil.example/x.jpg"));
+  assert.equal(r.body.thumbs[ids[1]], null);
+  assert.equal(r.body.thumbs[ids[2]], null);
+  assert.equal(r.body.thumbs[ids[3]], "data:image/jpeg;base64," + Buffer.from(ok100).toString("base64"));
+  assert.ok(h.fetchCalls.some((c) => c.url === "https://lh3.googleusercontent.com/big"));
+});
+
+// --- link (A2) ---
+
+test("K1 a private file is shared, the ledger is written before the POST", () => {
+  const h = setup();
+  const id = "FILE000010";
+  h.fileOf(id, { size: "5242880" });
+  const r = h.postLink(id, ticketOf(id));
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.url, "https://drive.google.com/uc?id=" + id);
+  assert.equal(r.body.size, 5242880);
+  assert.equal(h.permLog.length, 1);
+  assert.equal(h.permLog[0].payload,
+    '{"role":"reader","type":"anyone","allowFileDiscovery":false}');
+  assert.equal(h.permLog[0].contentType, "application/json; charset=UTF-8");
+  assert.equal(h.permLog[0].headers.Authorization, BEARER);
+  assert.equal(h.props.get("sh_" + id), String(NOW + 1800000));
+  assert.equal(h.permLog[0].propsAtPost.get("sh_" + id), String(NOW + 1800000));
+  assert.equal(r.body.expiresAt, NOW + 1800000);
+});
+
+test("K2 shareTtlSec_ follows the D2 formula", () => {
+  const h = setup();
+  const cases = [
+    [0, 1800], [300000000, 1800], [300000001, 1801], [500000000, 2600],
+    [1073741824, 4895], [5249750000, 21599], [5250000000, 21600],
+    [5368709120, 21600], [NaN, 1800]
+  ];
+  for (const [size, want] of cases) {
+    assert.equal(h.ctx.shareTtlSec_(size), want, "size " + size);
+  }
+});
+
+test("K3 an existing anyone permission with no ledger entry changes nothing", () => {
+  const h = setup();
+  const id = "FILE000011";
+  h.fileOf(id, { permissions: [{ id: "P1", type: "anyone" }] });
+  const r = h.postLink(id, ticketOf(id));
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.expiresAt, null);
+  assert.equal(h.permLog.length, 0);
+  assert.equal(h.props.has("sh_" + id), false);
+});
+
+test("K4 an existing ledger entry keeps the later expiry and takes the earlier one", () => {
+  const h = setup();
+  const id = "FILE000012";
+  h.fileOf(id, { size: "5242880", permissions: [{ id: "P1", type: "anyone" }] });
+  h.props.set("sh_" + id, String(NOW + 5000000));
+  const r = h.postLink(id, ticketOf(id));
+  assert.equal(r.body.expiresAt, NOW + 5000000);
+  assert.equal(h.props.get("sh_" + id), String(NOW + 5000000));
+
+  const h2 = setup();
+  h2.fileOf(id, { size: "5242880", permissions: [{ id: "P1", type: "anyone" }] });
+  h2.props.set("sh_" + id, String(NOW + 100));
+  const r2 = h2.postLink(id, ticketOf(id));
+  assert.equal(r2.body.expiresAt, NOW + 1800000);
+  assert.equal(h2.props.get("sh_" + id), String(NOW + 1800000));
+  assert.equal(h.permLog.length + h2.permLog.length, 0);
+});
+
+test("K5 a wrong ticket is not_found; a bad id is bad_id; no fetch", () => {
+  const h = setup();
+  const id = "FILE000013";
+  h.fileOf(id);
+  assert.deepEqual(h.postLink(id, "0".repeat(32)).body, { ok: false, error: "not_found" });
+  assert.equal(h.fetchCalls.length, 0);
+  assert.deepEqual(h.postLink("../x", "t").body, { ok: false, error: "bad_id" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("K6 trashed, a folder and Drive 404 are not_found with no POST and no property", () => {
+  const h = setup();
+  const trashed = "FILE000014";
+  const folder = "FILE000015";
+  const gone = "FILE000016";
+  h.fileOf(trashed, { trashed: true });
+  h.fileOf(folder, { mimeType: FOLDER_MIME, webContentLink: undefined });
+  h.fileStatus(gone, 404, {});
+  for (const id of [trashed, folder, gone]) {
+    assert.deepEqual(h.postLink(id, ticketOf(id)).body, { ok: false, error: "not_found" });
+  }
+  assert.equal(h.permLog.length, 0);
+  assert.equal(h.props.size, 0);
+});
+
+test("K7 no webContentLink is no_download with no POST and no property", () => {
+  const h = setup();
+  const id = "FILE000017";
+  h.fileOf(id, { webContentLink: undefined });
+  assert.deepEqual(h.postLink(id, ticketOf(id)).body, { ok: false, error: "no_download" });
+  assert.equal(h.permLog.length, 0);
+  assert.equal(h.props.size, 0);
+});
+
+test("K8 a 403 permission POST is drive_403 and drops the fresh entry", () => {
+  const h = setup();
+  const id = "FILE000018";
+  h.fileOf(id);
+  h.state.permStatus = 403;
+  assert.deepEqual(h.postLink(id, ticketOf(id)).body, { ok: false, error: "drive_403" });
+  assert.equal(h.props.has("sh_" + id), false);
+});
+
+test("K9 a throwing permission POST is server and releases the lock once", () => {
+  const h = setup();
+  const id = "FILE000019";
+  h.fileOf(id);
+  h.state.permThrows = true;
+  assert.deepEqual(h.postLink(id, ticketOf(id)).body, { ok: false, error: "server" });
+  assert.equal(h.lock.released, 1);
+});
+
+// --- share sweep (A2) ---
+
+test("W1 a due entry loses its anyone permission and its entry", () => {
+  const h = setup();
+  const id = "FILE000020";
+  h.fileOf(id, { permissions: [{ id: "P1", type: "anyone" }, { id: "P2", type: "user" }] });
+  h.props.set("sh_" + id, String(NOW - 1));
+  assert.equal(h.ctx.sweepShares(), 1);
+  assert.equal(h.permLog.length, 1);
+  assert.equal(h.permLog[0].kind, "delete");
+  assert.equal(h.permLog[0].permId, "P1");
+  assert.equal(h.props.has("sh_" + id), false);
+});
+
+test("W2 an entry N + 1 is kept, one exactly at N is swept", () => {
+  const h = setup();
+  const kept = "FILE000021";
+  const due = "FILE000022";
+  h.fileOf(kept, { permissions: [{ id: "P1", type: "anyone" }] });
+  h.fileOf(due, { permissions: [{ id: "P2", type: "anyone" }] });
+  h.props.set("sh_" + kept, String(NOW + 1));
+  h.props.set("sh_" + due, String(NOW));
+  assert.equal(h.ctx.sweepShares(), 1);
+  assert.equal(h.props.has("sh_" + kept), true);
+  assert.equal(h.props.has("sh_" + due), false);
+});
+
+test("W3 a due entry whose file is 404 drops the entry without a DELETE", () => {
+  const h = setup();
+  const id = "FILE000023";
+  h.fileStatus(id, 404, {});
+  h.props.set("sh_" + id, String(NOW - 1));
+  assert.equal(h.ctx.sweepShares(), 1);
+  assert.equal(h.props.has("sh_" + id), false);
+  assert.equal(h.permLog.length, 0);
+});
+
+test("W4 a 500 DELETE keeps the entry and removes nothing", () => {
+  const h = setup();
+  const id = "FILE000024";
+  h.fileOf(id, { permissions: [{ id: "P1", type: "anyone" }] });
+  h.props.set("sh_" + id, String(NOW - 1));
+  h.state.delStatus = 500;
+  assert.equal(h.ctx.sweepShares(), 0);
+  assert.equal(h.props.has("sh_" + id), true);
+});
+
+test("W5 a start sweeps once, gates for 300 s and spares a later due entry", () => {
+  const h = setup();
+  const id = "FILE000025";
+  const later = "FILE000026";
+  h.fileOf(id, { permissions: [{ id: "P1", type: "anyone" }] });
+  h.fileOf(later, { permissions: [{ id: "P2", type: "anyone" }] });
+  h.props.set("sh_" + id, String(NOW - 1));
+  assert.equal(h.post(okBody()).body.ok, true);
+  assert.equal(h.props.has("sh_" + id), false);
+  assert.deepEqual(h.cachePuts, [{ key: "cloudup.sweep", value: "1", ttl: 300 }]);
+  h.props.set("sh_" + later, String(NOW - 1));
+  assert.equal(h.post(okBody()).body.ok, true);
+  assert.equal(h.props.has("sh_" + later), true);
+});
+
+test("W6 a throwing getProperties still lets start answer ok", () => {
+  const h = setup();
+  h.state.propGetsThrow = true;
+  assert.equal(h.post(okBody()).body.ok, true);
+  assert.equal(h.consoleErrors.length >= 1, true);
+});
+
+test("W7 five due entries and one POST sweep exactly the three lowest keys", () => {
+  const h = setup();
+  const ids = ["AAAA000001", "AAAA000002", "AAAA000003", "AAAA000004", "AAAA000005"];
+  for (const id of ids) {
+    h.fileOf(id, { permissions: [{ id: "P" + id, type: "anyone" }] });
+    h.props.set("sh_" + id, String(NOW - 1));
+  }
+  assert.equal(h.post(okBody()).body.ok, true);
+  for (const id of ids.slice(0, 3)) assert.equal(h.props.has("sh_" + id), false, id);
+  for (const id of ids.slice(3)) assert.equal(h.props.has("sh_" + id), true, id);
+  assert.equal(h.condCount = h.permLog.filter((p) => p.kind === "delete").length, 3);
+});
+
+test("W8 an empty ledger sweeps nothing and keeps the start lock count", () => {
+  const h = setup();
+  h.post(okBody());
+  assert.equal(h.lock.waits.length, 3);
+  assert.deepEqual(h.lock.waits, [20000, 20000, 20000]);
+});
+
+test("Z1 a Drive throw whose text holds the token answers exactly server", () => {
+  const h = setup();
+  h.state.respond = () => {
+    throw new Error("bad " + TOKEN);
+  };
+  const r = h.postLink("FILE000027", ticketOf("FILE000027"));
+  assert.equal(r.text, '{"ok":false,"error":"server"}');
 });

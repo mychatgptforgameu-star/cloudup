@@ -517,6 +517,225 @@ body[data-state="done"] .total {
   color: var(--accent);
 }
 
+/* files screen ----------------------------------------------------------- */
+#open-files {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#files-screen {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+#files-back,
+#files-logout,
+#files-more {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#files-back {
+  justify-self: start;
+  min-width: 88px;
+}
+
+#files-path {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+#files-login {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+#files-pass {
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 14px;
+  font-size: 16px;
+  font-family: inherit;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+}
+
+#files-pass::placeholder {
+  color: var(--muted);
+}
+
+#files-login-btn {
+  min-height: 48px;
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #1e88e5, #26c6da);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(30, 136, 229, 0.28);
+  text-shadow: 0 1px 2px rgba(10, 60, 120, 0.35);
+}
+
+#files-error,
+#files-hint,
+#files-empty {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+#files-error {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+#files-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.fitem {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.fitem-open {
+  grid-column: 1 / -1;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fitem-open::before {
+  content: "📁";
+  margin-right: 8px;
+}
+
+.fitem-thumb,
+.fitem-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--line);
+}
+
+.fitem-thumb {
+  object-fit: cover;
+}
+
+.fitem-icon {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.fitem-icon[data-kind="image"]::before {
+  content: "IMG";
+}
+
+.fitem-icon[data-kind="video"]::before {
+  content: "VID";
+}
+
+.fitem-icon[data-kind="file"]::before {
+  content: "FILE";
+}
+
+.fitem-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.95rem;
+}
+
+.fitem-size {
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.fitem-get,
+.fitem-link {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.fitem-get {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--accent);
+}
+
+.fitem-get:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fitem-link {
+  border: 0;
+  background: linear-gradient(135deg, #1e88e5, #26c6da);
+  color: #fff;
+}
+
 [hidden] {
   display: none !important;
 }
@@ -532,3 +751,10 @@ body > main {
 body > main code {
   white-space: nowrap;
 }
+
+/* file row: thumb | name over size | action (explicit placement) */
+.fitem .fitem-thumb { grid-column: 1; grid-row: 1 / span 2; }
+.fitem .fitem-name { grid-column: 2; grid-row: 1; }
+.fitem .fitem-size { grid-column: 2; grid-row: 2; }
+.fitem .fitem-get,
+.fitem .fitem-link { grid-column: 3; grid-row: 1 / span 2; }

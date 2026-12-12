@@ -5,6 +5,83 @@
 
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
 
+// --- fixed fixtures for the browse screen (mock only) ---------------------
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const MOCK_TOKEN = "v1.9999999999999." + "0".repeat(64);
+const MOCK_TICKET = "0123456789abcdef0123456789abcdef";
+const THUMB_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const BROWSER_NODES = {
+  root: ["folder-2026-12-12", "folder-2026-12-11"],
+  "folder-2026-12-12": ["folder-untitled"],
+  "folder-2026-12-11": [],
+  "folder-untitled": ["file-img-0001", "file-vid-0002", "file-note"],
+};
+const BROWSER_META = {
+  "folder-2026-12-12": { name: "2026-12-12", mimeType: FOLDER_MIME },
+  "folder-2026-12-11": { name: "2026-12-11", mimeType: FOLDER_MIME },
+  "folder-untitled": { name: "ไม่ระบุชื่อ", mimeType: FOLDER_MIME },
+  "file-img-0001": { name: "IMG_0001.jpg", mimeType: "image/jpeg", size: 5242880, hasThumb: true },
+  "file-vid-0002": { name: "VID_0002.mp4", mimeType: "video/mp4", size: 1073741824, hasThumb: true },
+  "file-note": { name: "note.pdf", mimeType: "application/pdf", size: 20480, hasThumb: false },
+};
+
+function browseItem(id) {
+  const meta = BROWSER_META[id];
+  const folder = meta.mimeType === FOLDER_MIME;
+  return {
+    id,
+    t: MOCK_TICKET,
+    name: meta.name,
+    kind: folder ? "folder" : "file",
+    mimeType: meta.mimeType,
+    size: folder ? null : meta.size,
+    hasThumb: folder ? false : Boolean(meta.hasThumb),
+  };
+}
+
+function browseAnswer(body) {
+  if (body.action === "login") {
+    const pass = String(body.password || "")
+      .toLowerCase()
+      .replace(/[\s-]+/g, "");
+    if (pass !== "mockpass") return { ok: false, error: "bad_password" };
+    return { ok: true, token: MOCK_TOKEN, expiresAt: 9999999999999 };
+  }
+  if (body.token !== MOCK_TOKEN) return { ok: false, error: "auth" };
+  if (body.action === "list") {
+    const folderId = body.folderId || "root";
+    const ids = BROWSER_NODES[folderId];
+    if (!ids) return { ok: false, error: "not_found" };
+    return {
+      ok: true,
+      folderId: folderId === "root" ? null : folderId,
+      items: ids.map(browseItem),
+      nextPageToken: null,
+    };
+  }
+  if (body.action === "thumbs") {
+    const thumbs = {};
+    for (const entry of body.files || []) {
+      const meta = BROWSER_META[entry.id];
+      thumbs[entry.id] = meta && meta.hasThumb ? THUMB_PNG : null;
+    }
+    return { ok: true, thumbs };
+  }
+  if (body.action === "link") {
+    const meta = BROWSER_META[body.id];
+    if (!meta) return { ok: false, error: "not_found" };
+    return {
+      ok: true,
+      url: "https://drive.google.com/uc?id=" + body.id + "&export=download",
+      name: meta.name,
+      size: meta.size ?? null,
+      expiresAt: null,
+    };
+  }
+  return { ok: false, error: "bad_action" };
+}
+
 function jsonResponse(body, status = 200, headers = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -60,6 +137,7 @@ export function createFetch() {
     // Upload server (Apps Script): hands out a session URL, no login involved.
     if (method === "POST" && url.startsWith("https://script.google.com/")) {
       const body = JSON.parse(options.body || "{}");
+      if (body.action !== "start") return jsonResponse(browseAnswer(body));
       const id = nextId("session");
       sessions.set(id, {
         name: body.fileName || "file",

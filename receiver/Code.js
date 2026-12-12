@@ -13,6 +13,18 @@
  *   POST {"action":"start", "fileName":..., "mimeType":..., "size":..., "sender":...}
  *     -> {"ok":true,"uploadUrl":"<location>","folder":"<root>/<date>/<sender>"}
  *     -> {"ok":false,"error":"bad_action"|"bad_json"|"bad_size"|"drive_<status>"|"server"}
+ *   POST {"action":"login", "password":...}
+ *     -> {"ok":true,"token":"v1.<expMs>.<sig>","expiresAt":<ms>}
+ *     -> {"ok":false,"error":"not_configured"|"locked"|"bad_password"|"server"}
+ *   POST {"action":"list", "token":..., "folderId":..., "t":..., "pageToken":...}
+ *     -> {"ok":true,"folderId":<id null>,"items":[Item],"nextPageToken":<string null>}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_id"|"bad_page"|"not_found"|"drive_<status>"|"server"}
+ *   POST {"action":"thumbs", "token":..., "files":[{"id":...,"t":...} x 1..20]}
+ *     -> {"ok":true,"thumbs":{"<id>":<data uri or null>}}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_ids"|"bad_id"|"not_found"|"server"}
+ *   POST {"action":"link", "token":..., "id":..., "t":...}
+ *     -> {"ok":true,"url":<webContentLink>,"name":<string>,"size":<number null>,"expiresAt":<ms null>}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_id"|"not_found"|"no_download"|"drive_<status>"|"server"}
  */
 
 const ROOT_FOLDER_NAME = "อัปจากมือถือ";
@@ -20,6 +32,29 @@ const ALLOWED_ORIGIN = "https://mychatgptforgameu-star.github.io";
 const MAX_SIZE = 5 * 1024 * 1024 * 1024;
 const DEFAULT_SENDER = "ไม่ระบุชื่อ";
 const TZ = "Asia/Bangkok";
+
+const TOKEN_TTL_MS = 2592000000;
+const LOGIN_MAX_FAILS = 10;
+const LOGIN_WINDOW_SEC = 600;
+const PASSWORD_MAX_LEN = 128;
+const PAGE_SIZE = 60;
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+const DRIVE_API = "https://www.googleapis.com/drive/v3";
+const ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
+const THUMB_MAX = 20;
+const THUMB_MAX_BYTES = 100000;
+const SHARE_MIN_SEC = 1800;
+const SHARE_MAX_SEC = 21600;
+const SHARE_BYTES_PER_SEC = 250000;
+const SHARE_PAD_SEC = 600;
+const SWEEP_GATE_SEC = 300;
+const SWEEP_LAZY_MAX = 3;
+const SWEEP_TRIGGER_MAX = 100;
+const THUMB_HOST_RE = /^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//;
+
+const LOGIN_FAIL_KEY = "cloudup.lf";
+const SWEEP_KEY = "cloudup.sweep";
+const SHARE_PREFIX = "sh_";
 
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -43,10 +78,31 @@ function doPost(e) {
     if (!body || typeof body !== "object") {
       return jsonOut({ ok: false, error: "bad_json" });
     }
-    if (body.action !== "start") {
-      return jsonOut({ ok: false, error: "bad_action" });
+    maybeSweep_();
+    if (body.action === "start") {
+      return handleStart_(body);
     }
+    if (body.action === "login") {
+      return handleLogin_(body);
+    }
+    if (body.action === "list") {
+      return handleList_(body);
+    }
+    if (body.action === "thumbs") {
+      return handleThumbs_(body);
+    }
+    if (body.action === "link") {
+      return handleLink_(body);
+    }
+    return jsonOut({ ok: false, error: "bad_action" });
+  } catch (err) {
+    console.error(err);
+    return jsonOut({ ok: false, error: "server" });
+  }
+}
 
+function handleStart_(body) {
+  try {
     const size = body.size;
     if (typeof size !== "number" || !Number.isInteger(size) || size < 0 || size > MAX_SIZE) {
       return jsonOut({ ok: false, error: "bad_size" });
@@ -98,6 +154,505 @@ function doPost(e) {
     console.error(err);
     return jsonOut({ ok: false, error: "server" });
   }
+}
+
+function nowMs_() {
+  return Date.now();
+}
+
+/** The validated CLOUDUP_SECRET, or null. Read at call time; the file may be absent. */
+function secret_() {
+  if (typeof CLOUDUP_SECRET === "undefined") {
+    return null;
+  }
+  const s = CLOUDUP_SECRET;
+  if (!s || s.v !== 1) {
+    return null;
+  }
+  if (typeof s.salt !== "string" || !/^[0-9a-f]{32}$/.test(s.salt)) {
+    return null;
+  }
+  if (typeof s.passHash !== "string" || !/^[0-9a-f]{64}$/.test(s.passHash)) {
+    return null;
+  }
+  if (typeof s.tokenKey !== "string" || !/^[0-9a-f]{64}$/.test(s.tokenKey)) {
+    return null;
+  }
+  return s;
+}
+
+/** Signed byte array -> lowercase hex. */
+function hex_(bytes) {
+  let out = "";
+  for (let i = 0; i < bytes.length; i++) {
+    out += (((bytes[i] + 256) % 256) + 0x100).toString(16).slice(1);
+  }
+  return out;
+}
+
+function hmacHex_(message, key) {
+  return hex_(Utilities.computeHmacSha256Signature(message, key, Utilities.Charset.UTF_8));
+}
+
+/** Equal-length string comparison without early exit. */
+function safeEqual_(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function normPass_(s) {
+  return String(s).toLowerCase().replace(/[\s-]+/g, "");
+}
+
+function makeToken_(secret, expMs) {
+  return "v1." + expMs + "." + hmacHex_("v1." + expMs, secret.tokenKey);
+}
+
+function tokenOk_(secret, token) {
+  if (typeof token !== "string") {
+    return false;
+  }
+  const m = /^v1\.(\d{13})\.([0-9a-f]{64})$/.exec(token);
+  if (!m) {
+    return false;
+  }
+  if (!safeEqual_(hmacHex_("v1." + m[1], secret.tokenKey), m[2])) {
+    return false;
+  }
+  return nowMs_() < Number(m[1]);
+}
+
+function ticket_(secret, id) {
+  return hmacHex_("id." + id, secret.tokenKey).slice(0, 32);
+}
+
+function ticketOk_(secret, id, t) {
+  return safeEqual_(ticket_(secret, id), typeof t === "string" ? t : "");
+}
+
+function driveGet_(url) {
+  return UrlFetchApp.fetch(url, {
+    method: "get",
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+}
+
+/** C1. */
+function handleLogin_(body) {
+  const secret = secret_();
+  if (!secret) {
+    return jsonOut({ ok: false, error: "not_configured" });
+  }
+  const cache = CacheService.getScriptCache();
+  const n = Number(cache.get(LOGIN_FAIL_KEY)) || 0;
+  if (n >= LOGIN_MAX_FAILS) {
+    return jsonOut({ ok: false, error: "locked" });
+  }
+  const password = body.password;
+  const norm = typeof password === "string" ? normPass_(password) : "";
+  const ok = typeof password === "string" &&
+    password.length <= PASSWORD_MAX_LEN &&
+    norm !== "" &&
+    safeEqual_(hmacHex_(norm, secret.salt), secret.passHash);
+  if (!ok) {
+    cache.put(LOGIN_FAIL_KEY, String(n + 1), LOGIN_WINDOW_SEC);
+    return jsonOut({ ok: false, error: "bad_password" });
+  }
+  const expMs = nowMs_() + TOKEN_TTL_MS;
+  return jsonOut({ ok: true, token: makeToken_(secret, expMs), expiresAt: expMs });
+}
+
+/** C2, C7-C9. */
+function handleList_(body) {
+  const secret = secret_();
+  if (!secret) {
+    return jsonOut({ ok: false, error: "not_configured" });
+  }
+  if (!tokenOk_(secret, body.token)) {
+    return jsonOut({ ok: false, error: "auth" });
+  }
+  const hasFolder = body.folderId !== undefined && body.folderId !== null;
+  if (hasFolder && (typeof body.folderId !== "string" || !ID_RE.test(body.folderId))) {
+    return jsonOut({ ok: false, error: "bad_id" });
+  }
+  const hasPage = body.pageToken !== undefined && body.pageToken !== null;
+  if (hasPage && (typeof body.pageToken !== "string" || body.pageToken === "" ||
+    body.pageToken.length > 2000)) {
+    return jsonOut({ ok: false, error: "bad_page" });
+  }
+  if (hasFolder && !ticketOk_(secret, body.folderId, body.t)) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+
+  let id;
+  if (hasFolder) {
+    id = body.folderId;
+  } else {
+    const it = DriveApp.getRootFolder().getFoldersByName(ROOT_FOLDER_NAME);
+    if (!it.hasNext()) {
+      return jsonOut({ ok: true, folderId: null, items: [], nextPageToken: null });
+    }
+    id = it.next().getId();
+  }
+
+  const enc = encodeURIComponent;
+  let url = DRIVE_API + "/files?q=" + enc("'" + id + "' in parents and trashed = false") +
+    "&orderBy=" + enc("folder,createdTime desc") +
+    "&pageSize=" + PAGE_SIZE +
+    "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail)");
+  if (hasPage) {
+    url += "&pageToken=" + enc(body.pageToken);
+  }
+
+  const res = driveGet_(url);
+  const status = res.getResponseCode();
+  if (status !== 200) {
+    return jsonOut({ ok: false, error: "drive_" + status });
+  }
+  const data = JSON.parse(res.getContentText() || "{}");
+  const files = Array.isArray(data.files) ? data.files : [];
+  const items = files.map(function (f) {
+    const mimeType = typeof f.mimeType === "string" ? f.mimeType : "";
+    const folder = mimeType === FOLDER_MIME;
+    return {
+      id: f.id,
+      t: ticket_(secret, f.id),
+      name: typeof f.name === "string" ? f.name : "",
+      kind: folder ? "folder" : "file",
+      mimeType: mimeType,
+      size: !folder && f.size !== undefined && f.size !== null && isFinite(Number(f.size))
+        ? Number(f.size)
+        : null,
+      hasThumb: !folder && f.hasThumbnail === true
+    };
+  });
+  return jsonOut({
+    ok: true,
+    folderId: id,
+    items: items,
+    nextPageToken: typeof data.nextPageToken === "string" ? data.nextPageToken : null
+  });
+}
+
+/** C3, D9. Thumbnails as data: URIs; every requested id appears in the answer. */
+function handleThumbs_(body) {
+  const secret = secret_();
+  if (!secret) {
+    return jsonOut({ ok: false, error: "not_configured" });
+  }
+  if (!tokenOk_(secret, body.token)) {
+    return jsonOut({ ok: false, error: "auth" });
+  }
+  const files = body.files;
+  if (!Array.isArray(files) || files.length < 1 || files.length > THUMB_MAX) {
+    return jsonOut({ ok: false, error: "bad_ids" });
+  }
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    if (!f || typeof f.id !== "string" || !ID_RE.test(f.id)) {
+      return jsonOut({ ok: false, error: "bad_id" });
+    }
+  }
+  for (let i = 0; i < files.length; i++) {
+    if (!ticketOk_(secret, files[i].id, files[i].t)) {
+      return jsonOut({ ok: false, error: "not_found" });
+    }
+  }
+
+  const enc = encodeURIComponent;
+  const auth = { Authorization: "Bearer " + ScriptApp.getOAuthToken() };
+  const metaRes = UrlFetchApp.fetchAll(files.map(function (f) {
+    return {
+      url: DRIVE_API + "/files/" + enc(f.id) + "?fields=" + enc("id,thumbnailLink,trashed"),
+      method: "get",
+      headers: auth,
+      muteHttpExceptions: true
+    };
+  }));
+
+  const links = files.map(function (f, i) {
+    const res = metaRes[i];
+    if (!res || res.getResponseCode() !== 200) {
+      return null;
+    }
+    let data;
+    try {
+      data = JSON.parse(res.getContentText() || "{}");
+    } catch (err) {
+      return null;
+    }
+    if (!data || data.trashed === true) {
+      return null;
+    }
+    if (typeof data.thumbnailLink !== "string" || !THUMB_HOST_RE.test(data.thumbnailLink)) {
+      return null;
+    }
+    return data.thumbnailLink;
+  });
+
+  const wanted = [];
+  for (let i = 0; i < links.length; i++) {
+    if (links[i]) {
+      wanted.push({ index: i, url: links[i] });
+    }
+  }
+  const values = files.map(function () { return null; });
+  if (wanted.length > 0) {
+    const imgRes = UrlFetchApp.fetchAll(wanted.map(function (w) {
+      return { url: w.url, method: "get", headers: auth, muteHttpExceptions: true };
+    }));
+    for (let i = 0; i < wanted.length; i++) {
+      const res = imgRes[i];
+      if (!res || res.getResponseCode() !== 200) {
+        continue;
+      }
+      const headers = res.getHeaders() || {};
+      let ct = "";
+      for (const k in headers) {
+        if (String(k).toLowerCase() === "content-type") {
+          ct = headers[k];
+          break;
+        }
+      }
+      if (String(ct).split(";")[0].trim().toLowerCase().indexOf("image/") !== 0) {
+        continue;
+      }
+      const bytes = res.getContent();
+      if (!bytes || bytes.length > THUMB_MAX_BYTES) {
+        continue;
+      }
+      values[wanted[i].index] = "data:" + String(ct).split(";")[0].trim().toLowerCase() +
+        ";base64," + Utilities.base64Encode(bytes);
+    }
+  }
+
+  const thumbs = {};
+  for (let i = 0; i < files.length; i++) {
+    thumbs[files[i].id] = values[i];
+  }
+  return jsonOut({ ok: true, thumbs: thumbs });
+}
+
+/** D2: share lifetime in seconds. */
+function shareTtlSec_(size) {
+  const n = Number(size);
+  if (!isFinite(n) || n < 0) {
+    return SHARE_MIN_SEC;
+  }
+  return Math.min(SHARE_MAX_SEC, Math.max(SHARE_MIN_SEC, Math.ceil(n / SHARE_BYTES_PER_SEC) + SHARE_PAD_SEC));
+}
+
+/** C4, D1-D3. A ledger entry goes in before the public permission and expires it. */
+function handleLink_(body) {
+  const secret = secret_();
+  if (!secret) {
+    return jsonOut({ ok: false, error: "not_configured" });
+  }
+  if (!tokenOk_(secret, body.token)) {
+    return jsonOut({ ok: false, error: "auth" });
+  }
+  const id = body.id;
+  if (typeof id !== "string" || !ID_RE.test(id)) {
+    return jsonOut({ ok: false, error: "bad_id" });
+  }
+  if (!ticketOk_(secret, id, body.t)) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+
+  const enc = encodeURIComponent;
+  const res = driveGet_(DRIVE_API + "/files/" + enc(id) + "?fields=" +
+    enc("id,name,mimeType,size,trashed,webContentLink,permissions(id,type)"));
+  const status = res.getResponseCode();
+  if (status === 404) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+  if (status !== 200) {
+    return jsonOut({ ok: false, error: "drive_" + status });
+  }
+  let data;
+  try {
+    data = JSON.parse(res.getContentText() || "{}");
+  } catch (err) {
+    data = {};
+  }
+  if (!data || data.trashed === true || data.mimeType === FOLDER_MIME) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+  if (typeof data.webContentLink !== "string" || !data.webContentLink) {
+    return jsonOut({ ok: false, error: "no_download" });
+  }
+
+  let expiresAt = null;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const key = SHARE_PREFIX + id;
+    const old = props.getProperty(key);
+    const exp = nowMs_() + shareTtlSec_(data.size) * 1000;
+    const perms = Array.isArray(data.permissions) ? data.permissions : [];
+    let anyone = false;
+    for (let i = 0; i < perms.length; i++) {
+      if (perms[i] && perms[i].type === "anyone") {
+        anyone = true;
+        break;
+      }
+    }
+    if (anyone && old === null) {
+      expiresAt = null;
+    } else if (anyone) {
+      const prev = Number(old);
+      expiresAt = Math.max(isFinite(prev) ? prev : 0, exp);
+      props.setProperty(key, String(expiresAt));
+    } else {
+      const prev = Number(old);
+      const stored = Math.max(isFinite(prev) ? prev : 0, exp);
+      props.setProperty(key, String(stored));
+      const pres = UrlFetchApp.fetch(DRIVE_API + "/files/" + enc(id) + "/permissions", {
+        method: "post",
+        contentType: "application/json; charset=UTF-8",
+        headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+        payload: '{"role":"reader","type":"anyone","allowFileDiscovery":false}',
+        muteHttpExceptions: true
+      });
+      const ps = pres.getResponseCode();
+      if (ps === 200) {
+        expiresAt = stored;
+      } else {
+        if (old === null) {
+          props.deleteProperty(key);
+        }
+        return jsonOut({ ok: false, error: "drive_" + ps });
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  const sizeNum = data.size !== undefined && data.size !== null && isFinite(Number(data.size))
+    ? Number(data.size)
+    : null;
+  return jsonOut({
+    ok: true,
+    url: data.webContentLink,
+    name: typeof data.name === "string" ? data.name : "",
+    size: sizeNum,
+    expiresAt: expiresAt
+  });
+}
+
+/** True when a ledger value is due: non-numeric counts as due, like an empty one. */
+function shareDue_(value) {
+  const n = Number(value);
+  return !isFinite(n) || n <= nowMs_();
+}
+
+/**
+ * D3: revoke the `anyone` permission of the first `max` expired ledger entries.
+ * Returns how many entries were removed.
+ */
+function sweepShares_(max) {
+  const props = PropertiesService.getScriptProperties();
+  const all = props.getProperties() || {};
+  const due = Object.keys(all).filter(function (key) {
+    return key.indexOf(SHARE_PREFIX) === 0 && shareDue_(all[key]);
+  }).sort().slice(0, max);
+  if (due.length === 0) {
+    return 0;
+  }
+
+  const enc = encodeURIComponent;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  let removed = 0;
+  try {
+    for (let i = 0; i < due.length; i++) {
+      const key = due[i];
+      const value = props.getProperty(key);
+      if (value === null || value === undefined || !shareDue_(value)) {
+        continue;
+      }
+      const id = key.slice(SHARE_PREFIX.length);
+      const res = driveGet_(DRIVE_API + "/files/" + enc(id) + "?fields=" + enc("permissions(id,type)"));
+      const status = res.getResponseCode();
+      if (status === 404) {
+        props.deleteProperty(key);
+        removed += 1;
+        continue;
+      }
+      if (status !== 200) {
+        continue;
+      }
+      let data;
+      try {
+        data = JSON.parse(res.getContentText() || "{}");
+      } catch (err) {
+        continue;
+      }
+      const perms = data && Array.isArray(data.permissions) ? data.permissions : [];
+      let failed = false;
+      for (let j = 0; j < perms.length; j++) {
+        const p = perms[j];
+        if (!p || p.type !== "anyone" || typeof p.id !== "string") {
+          continue;
+        }
+        const dres = UrlFetchApp.fetch(DRIVE_API + "/files/" + enc(id) + "/permissions/" + enc(p.id), {
+          method: "delete",
+          headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+          muteHttpExceptions: true
+        });
+        const ds = dres.getResponseCode();
+        if (ds !== 204 && ds !== 404) {
+          failed = true;
+        }
+      }
+      if (!failed) {
+        props.deleteProperty(key);
+        removed += 1;
+      }
+    }
+  } finally {
+    lock.releaseLock();
+  }
+  return removed;
+}
+
+/** D3: lazy sweep at most once per SWEEP_GATE_SEC; never breaks the request. */
+function maybeSweep_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache.get(SWEEP_KEY)) {
+      return;
+    }
+    const all = PropertiesService.getScriptProperties().getProperties() || {};
+    let some = false;
+    const keys = Object.keys(all);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i].indexOf(SHARE_PREFIX) === 0 && shareDue_(all[keys[i]])) {
+        some = true;
+        break;
+      }
+    }
+    if (!some) {
+      return;
+    }
+    cache.put(SWEEP_KEY, "1", SWEEP_GATE_SEC);
+    sweepShares_(SWEEP_LAZY_MAX);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+/** Public: the name an editor time-driven trigger calls. */
+function sweepShares() {
+  return sweepShares_(SWEEP_TRIGGER_MAX);
 }
 
 /**

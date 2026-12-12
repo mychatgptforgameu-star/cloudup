@@ -7,7 +7,8 @@
 import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
 import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
-import { startUpload } from "./server.js";
+import { startUpload, login, listFolder, fetchThumbs, getLink } from "./server.js";
+import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
 
 const DONE_KEY = "cloudup.done";
 const SENDER_KEY = "cloudup.sender";
@@ -44,6 +45,19 @@ const els = {
   startBtn: $("start-btn"),
   retryBtn: $("retry-btn"),
   statusLine: $("status-line"),
+  openFiles: $("open-files"),
+  filesScreen: $("files-screen"),
+  filesBack: $("files-back"),
+  filesPath: $("files-path"),
+  filesLogin: $("files-login"),
+  filesPass: $("files-pass"),
+  filesLoginBtn: $("files-login-btn"),
+  filesError: $("files-error"),
+  filesHint: $("files-hint"),
+  filesEmpty: $("files-empty"),
+  filesList: $("files-list"),
+  filesMore: $("files-more"),
+  filesLogout: $("files-logout"),
 };
 
 const STATUS_TEXT = {
@@ -107,6 +121,167 @@ function saveSender(value) {
   } catch {
     /* storage may be blocked */
   }
+}
+
+// --- files screen (browse / download back) -------------------------------
+// The model lives in browse.js (DOM-free); this part only renders it. Not one
+// field of `state` (the upload queue) is touched here.
+const api = {
+  login: (password) => login({ endpoint: state.endpoint, fetchFn: state.fetchFn, password }),
+  list: (token, folder, pageToken) =>
+    listFolder({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, folder, pageToken }),
+  thumbs: (token, files) => fetchThumbs({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, files }),
+  link: (token, file) => getLink({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
+};
+
+const storage = {
+  getItem(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  setItem(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      /* storage may be blocked */
+    }
+  },
+  removeItem(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      /* storage may be blocked */
+    }
+  },
+};
+
+const browser = createBrowser({ api, storage, onChange: () => renderFiles() });
+const pendingLinks = new Set();
+let filesStarted = false;
+let uiReady = false;
+let lastItems = null;
+
+function googleUrl(value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && url.hostname.endsWith(".google.com")) return value;
+  } catch {
+    /* not a URL */
+  }
+  return "";
+}
+
+async function requestLink(item) {
+  if (pendingLinks.has(item.id)) return;
+  pendingLinks.add(item.id);
+  renderFiles();
+  await browser.getLink(item);
+  pendingLinks.delete(item.id);
+  renderFiles();
+}
+
+function buildRow(item) {
+  const li = document.createElement("li");
+  li.className = "fitem";
+  li.dataset.id = item.id;
+  if (item.kind === "folder") {
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "fitem-open";
+    openBtn.textContent = item.name;
+    openBtn.addEventListener("click", () => browser.open(item));
+    li.append(openBtn);
+    return li;
+  }
+  const thumb = browser.state.thumbs.get(item.id);
+  if (typeof thumb === "string" && thumb.startsWith("data:image/")) {
+    const img = document.createElement("img");
+    img.className = "fitem-thumb";
+    img.alt = "";
+    img.src = thumb;
+    li.append(img);
+  } else {
+    const icon = document.createElement("span");
+    icon.className = "fitem-icon";
+    icon.dataset.kind = fileKind(item.mimeType);
+    li.append(icon);
+  }
+  const name = document.createElement("span");
+  name.className = "fitem-name";
+  name.textContent = item.name;
+  const size = document.createElement("span");
+  size.className = "fitem-size";
+  size.textContent = browseSize(item.size);
+  li.append(name, size);
+
+  const link = browser.state.links.get(item.id);
+  const url = link ? googleUrl(link.url) : "";
+  if (url) {
+    const a = document.createElement("a");
+    a.className = "fitem-link";
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.textContent = "แตะเพื่อบันทึก";
+    li.append(a);
+  } else {
+    const get = document.createElement("button");
+    get.type = "button";
+    get.className = "fitem-get";
+    get.textContent = "โหลด";
+    get.disabled = pendingLinks.has(item.id);
+    get.addEventListener("click", () => requestLink(item));
+    li.append(get);
+  }
+  return li;
+}
+
+function renderFiles() {
+  const s = browser.state;
+  const onLogin = s.view === "login";
+  els.filesLogin.hidden = !onLogin;
+  els.filesPath.hidden = onLogin;
+  els.filesHint.hidden = onLogin;
+  els.filesList.hidden = onLogin;
+  els.filesMore.hidden = onLogin || !s.nextPageToken;
+  els.filesLogout.hidden = onLogin;
+
+  els.filesPath.textContent = "อัปจากมือถือ" + s.stack.map((entry) => " / " + entry.name).join("");
+  els.filesError.textContent = s.error ? errorText(s.error) : "";
+  els.filesError.hidden = !s.error;
+  els.filesEmpty.hidden = onLogin || s.items.length > 0;
+
+  while (els.filesList.firstChild) els.filesList.removeChild(els.filesList.firstChild);
+  for (const item of s.items) els.filesList.append(buildRow(item));
+
+  if (s.items !== lastItems) {
+    lastItems = s.items;
+    if (!onLogin && s.items.length > 0) browser.loadThumbs();
+  }
+}
+
+function showFiles() {
+  els.mainScreen.hidden = true;
+  els.filesScreen.hidden = false;
+  if (!filesStarted) {
+    filesStarted = true;
+    browser.start();
+  }
+}
+
+function showMain() {
+  els.filesScreen.hidden = true;
+  els.mainScreen.hidden = !uiReady;
+}
+
+function applyRoute() {
+  if (!uiReady) return;
+  if (location.hash === "#files") showFiles();
+  else showMain();
 }
 
 // --- rendering shell -----------------------------------------------------
@@ -366,6 +541,8 @@ async function boot() {
   els.mainScreen.hidden = false;
   setState("ready");
   updateControls();
+  uiReady = true;
+  applyRoute();
 }
 
 if (els.senderInput) {
@@ -400,5 +577,30 @@ if (els.retryBtn) {
     pump();
   });
 }
+
+if (els.openFiles) {
+  els.openFiles.addEventListener("click", () => {
+    location.hash = "#files";
+  });
+}
+
+if (els.filesBack) {
+  els.filesBack.addEventListener("click", async () => {
+    if (!(await browser.up())) location.hash = "";
+  });
+}
+
+if (els.filesMore) els.filesMore.addEventListener("click", () => browser.more());
+if (els.filesLogout) els.filesLogout.addEventListener("click", () => browser.logout());
+
+if (els.filesLogin) {
+  els.filesLogin.addEventListener("submit", (event) => {
+    event.preventDefault();
+    browser.login(els.filesPass.value);
+    els.filesPass.value = "";
+  });
+}
+
+window.addEventListener("hashchange", applyRoute);
 
 boot();

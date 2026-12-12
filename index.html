@@ -65,7 +65,32 @@
         <div class="actions">
           <button id="start-btn" class="btn-start" type="button" disabled>ส่งเลย</button>
           <button id="retry-btn" class="btn-retry" type="button" hidden>ส่งใหม่เฉพาะที่ไม่สำเร็จ</button>
+          <button id="open-files" type="button">ดูไฟล์</button>
         </div>
+      </section>
+
+      <section id="files-screen" hidden>
+        <button id="files-back" type="button">กลับ</button>
+        <p id="files-path"></p>
+        <form id="files-login">
+          <input
+            id="files-pass"
+            type="password"
+            autocomplete="current-password"
+            autocapitalize="off"
+            spellcheck="false"
+            maxlength="128"
+            placeholder="รหัสผ่าน"
+            aria-label="รหัสผ่าน"
+          />
+          <button id="files-login-btn" type="submit">เข้าดู</button>
+        </form>
+        <p id="files-error" role="alert" hidden></p>
+        <p id="files-hint" hidden>ไฟล์ใหญ่ Google อาจถามยืนยันก่อนโหลด ให้กด Download anyway</p>
+        <p id="files-empty" hidden>ยังไม่มีไฟล์</p>
+        <ul id="files-list"></ul>
+        <button id="files-more" type="button" hidden>โหลดเพิ่ม</button>
+        <button id="files-logout" type="button" hidden>ออกจากระบบ</button>
       </section>
 
       <footer class="app-footer">

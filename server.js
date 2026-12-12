@@ -30,3 +30,54 @@ export async function startUpload({ endpoint, fetchFn, fileName, mimeType, size,
   }
   return data.uploadUrl;
 }
+
+// Shared POST for the browsing calls: same transport and failure style as
+// startUpload, but the server's JSON object is returned as is (an
+// {ok:false,error} answer is a normal result, not a throw).
+async function post({ endpoint, fetchFn, body, tag }) {
+  const res = await fetchFn(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(body),
+    redirect: "follow",
+  });
+  if (!res.ok) throw new Error(`${tag}:http_${res.status}`);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error(`${tag}:bad_response`);
+  }
+  if (!data || typeof data !== "object") throw new Error(`${tag}:bad_response`);
+  return data;
+}
+
+/** Log in. Resolves to `{ok:true, token, expiresAt}` or `{ok:false, error}`. */
+export async function login({ endpoint, fetchFn, password }) {
+  return post({ endpoint, fetchFn, body: { action: "login", password }, tag: "login" });
+}
+
+/**
+ * List one folder page. `folder` is null (root) or `{id, t}`; `pageToken` is
+ * null/undefined for the first page. The keys are left out when not given.
+ */
+export async function listFolder({ endpoint, fetchFn, token, folder, pageToken }) {
+  const body = { action: "list", token };
+  if (folder) {
+    body.folderId = folder.id;
+    body.t = folder.t;
+  }
+  if (pageToken) body.pageToken = pageToken;
+  return post({ endpoint, fetchFn, body, tag: "list" });
+}
+
+/** Fetch up to 20 thumbnails. `files` is 1..20 items of `{id, t}`. */
+export async function fetchThumbs({ endpoint, fetchFn, token, files }) {
+  const picked = files.map(({ id, t }) => ({ id, t }));
+  return post({ endpoint, fetchFn, body: { action: "thumbs", token, files: picked }, tag: "thumbs" });
+}
+
+/** Ask for a temporary download link for one file. `file` is `{id, t}`. */
+export async function getLink({ endpoint, fetchFn, token, file }) {
+  return post({ endpoint, fetchFn, body: { action: "link", token, id: file.id, t: file.t }, tag: "link" });
+}

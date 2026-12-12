@@ -19,7 +19,8 @@
         <li>ไฟล์จะเก็บในโฟลเดอร์ <code>อัปจากมือถือ/&lt;วันที่&gt;/&lt;ชื่อผู้ส่ง&gt;</code> ใน Drive ของเจ้าของลิงก์</li>
         <li>เจ้าของลิงก์มองเห็นไฟล์ที่ส่งมาได้</li>
         <li>หน้าเว็บเก็บไว้ในเบราว์เซอร์ของคุณเพียงสองอย่าง: ชื่อผู้ส่งที่คุณพิมพ์ และรายการไฟล์ที่อัปเสร็จแล้ว (ไว้ข้ามไฟล์ซ้ำ)</li>
-        <li>มีเซิร์ฟเวอร์ตัวกลางขนาดเล็ก (Google Apps Script) ทำหน้าที่ออกลิงก์อัปโหลดเท่านั้น ไม่ได้เก็บไฟล์</li>
+        <li>มีเซิร์ฟเวอร์ตัวกลางขนาดเล็ก (Google Apps Script) ทำหน้าที่ออกลิงก์อัปโหลด และให้เจ้าของดูไฟล์ด้วยรหัสผ่าน ไม่ได้เก็บไฟล์</li>
+        <li>เมื่อเจ้าของกดโหลดไฟล์กลับ ไฟล์นั้นจะเปิดแชร์แบบมีลิงก์ชั่วคราว 30 นาทีถึง 6 ชั่วโมง พอหมดเวลา ระบบจะปิดแชร์ตอนมีคนใช้แอปครั้งถัดไป</li>
       </ul>
 
       <h2>English</h2>
@@ -28,7 +29,8 @@
         <li>Files land in the folder <code>อัปจากมือถือ/&lt;date&gt;/&lt;sender&gt;</code> in the owner's Drive.</li>
         <li>The link owner can see the uploaded files.</li>
         <li>This page stores only your sender name and a list of finished file keys in your browser.</li>
-        <li>A small relay (Google Apps Script) only hands out upload links; it stores no files.</li>
+        <li>A small relay (Google Apps Script) hands out upload links and lets the owner browse files with a password; it stores no files.</li>
+        <li>When the owner downloads a file back, that file is shared by link for 30 minutes to 6 hours; after that the share is removed the next time the app is used.</li>
       </ul>
     </main>
 
