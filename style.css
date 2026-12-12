@@ -68,8 +68,8 @@ body[data-state]::before {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 70vh;
-  background: url("./bg-dogs.webp") center bottom / min(100%, 520px) auto no-repeat;
+  height: 42vh;
+  background: url("./bg-dogs.webp") center bottom / contain no-repeat;
   pointer-events: none;
   z-index: 0;
 }
