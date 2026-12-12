@@ -66,6 +66,10 @@ const els = {
   filesList: $("files-list"),
   filesMore: $("files-more"),
   filesLogout: $("files-logout"),
+  preview: $("preview"),
+  previewImg: $("preview-img"),
+  previewMsg: $("preview-msg"),
+  previewClose: $("preview-close"),
 };
 
 const STATUS_TEXT = {
@@ -173,7 +177,8 @@ const api = {
   login: (password) => login({ endpoint: state.endpoint, fetchFn: state.fetchFn, password }),
   list: (token, folder, pageToken) =>
     listFolder({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, folder, pageToken }),
-  thumbs: (token, files) => fetchThumbs({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, files }),
+  thumbs: (token, files, size) =>
+    fetchThumbs({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, files, size }),
   link: (token, file) => getLink({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
 };
 
@@ -227,6 +232,42 @@ async function requestLink(item) {
   renderFiles();
 }
 
+// --- large preview overlay ----------------------------------------------
+// The list thumb shows at once; the 1200 px image replaces it when it lands.
+// browser.preview() caches per id, so a second tap joins the running request.
+let previewId = null;
+let previewSeq = 0;
+
+async function openPreview(item) {
+  const small = browser.state.thumbs.get(item.id);
+  if (typeof small !== "string" || !small.startsWith("data:image/")) return;
+  previewId = item.id;
+  const mine = ++previewSeq;
+  els.previewImg.src = small;
+  els.previewImg.hidden = false;
+  els.previewMsg.textContent = "กำลังโหลด…";
+  els.previewMsg.hidden = false;
+  els.preview.hidden = false;
+  document.body.classList.add("previewing");
+  const large = await browser.preview(item);
+  if (mine !== previewSeq || previewId !== item.id) return;
+  if (large) {
+    els.previewImg.src = large;
+    els.previewMsg.hidden = true;
+  } else {
+    els.previewMsg.textContent = "ดูภาพใหญ่ไม่ได้";
+  }
+}
+
+function closePreview() {
+  previewId = null;
+  previewSeq += 1;
+  els.preview.hidden = true;
+  els.previewImg.hidden = true;
+  els.previewImg.removeAttribute("src");
+  document.body.classList.remove("previewing");
+}
+
 function buildRow(item) {
   const li = document.createElement("li");
   li.className = "fitem";
@@ -246,7 +287,13 @@ function buildRow(item) {
     img.className = "fitem-thumb";
     img.alt = "";
     img.src = thumb;
-    li.append(img);
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "fitem-thumb-btn";
+    openBtn.setAttribute("aria-label", "ดูภาพใหญ่ " + item.name);
+    openBtn.append(img);
+    openBtn.addEventListener("click", () => openPreview(item));
+    li.append(openBtn);
   } else {
     const icon = document.createElement("span");
     icon.className = "fitem-icon";
@@ -319,6 +366,7 @@ function showFiles() {
 function showMain() {
   els.filesScreen.hidden = true;
   els.mainScreen.hidden = !uiReady;
+  if (els.preview && !els.preview.hidden) closePreview();
 }
 
 function applyRoute() {
@@ -667,6 +715,17 @@ if (els.filesBack) {
 
 if (els.filesMore) els.filesMore.addEventListener("click", () => browser.more());
 if (els.filesLogout) els.filesLogout.addEventListener("click", () => browser.logout());
+
+if (els.previewClose) els.previewClose.addEventListener("click", closePreview);
+if (els.preview) {
+  els.preview.addEventListener("click", (event) => {
+    if (event.target === els.preview) closePreview();
+  });
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && els.preview && !els.preview.hidden) closePreview();
+});
 
 if (els.filesLogin) {
   els.filesLogin.addEventListener("submit", (event) => {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { login, listFolder, fetchThumbs, getLink } from "../server.js";
-import { TOKEN_KEY, THUMB_BATCH, formatSize, chunk, errorText, fileKind, createBrowser } from "../browse.js";
+import { TOKEN_KEY, THUMB_BATCH, THUMB_SIZE, PREVIEW_SIZE, formatSize, chunk, errorText, fileKind, createBrowser } from "../browse.js";
 import { createFetch } from "../mock.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
@@ -42,8 +42,8 @@ function fakeApi(over = {}) {
       calls.list.push([token, folder, pageToken]);
       return answer();
     },
-    thumbs: async (token, files) => {
-      calls.thumbs.push([token, files]);
+    thumbs: async (token, files, size) => {
+      calls.thumbs.push([token, files, size]);
       return { ok: true, thumbs: {} };
     },
     link: async (token, file) => {
@@ -114,6 +114,19 @@ test("Q3 fetchThumbs posts only id and t per file", async () => {
     token: TOKEN,
     files: [{ id: "A", t: "ta" }, { id: "B", t: "tb" }],
   });
+});
+
+test("Q6 fetchThumbs passes size through and leaves it out when absent", async () => {
+  const fetchFn = recorder(() => json({ ok: true, thumbs: {} }));
+  await fetchThumbs({ endpoint: ENDPOINT, fetchFn, token: TOKEN, files: [{ id: "A", t: "ta" }], size: 1200 });
+  assert.deepEqual(JSON.parse(fetchFn.calls[0].options.body), {
+    action: "thumbs",
+    token: TOKEN,
+    files: [{ id: "A", t: "ta" }],
+    size: 1200,
+  });
+  await fetchThumbs({ endpoint: ENDPOINT, fetchFn, token: TOKEN, files: [{ id: "A", t: "ta" }] });
+  assert.deepEqual(Object.keys(JSON.parse(fetchFn.calls[1].options.body)), ["action", "token", "files"]);
 });
 
 test("Q4 getLink posts the C4 body and resolves the JSON", async () => {
@@ -246,8 +259,8 @@ test("M10 loadThumbs batches 20/20/5 of files with thumbs and does nothing twice
   for (let i = 0; i < 3; i += 1) items.push(fileItem("N" + i, { hasThumb: false }));
   const api = fakeApi({
     list: async () => answer({ items }),
-    thumbs: async (token, files) => {
-      api.calls.thumbs.push([token, files]);
+    thumbs: async (token, files, size) => {
+      api.calls.thumbs.push([token, files, size]);
       const thumbs = {};
       for (const f of files) thumbs[f.id] = "data:image/png;base64,AA";
       return { ok: true, thumbs };
@@ -264,6 +277,7 @@ test("M10 loadThumbs batches 20/20/5 of files with thumbs and does nothing twice
   await browser.loadThumbs();
   assert.equal(api.calls.thumbs.length, 3);
   assert.equal(THUMB_BATCH, 20);
+  for (const [, , size] of api.calls.thumbs) assert.equal(size, THUMB_SIZE);
 });
 
 test("M11 a rejected thumbs batch stores the earlier one and sends no more", async () => {
@@ -272,8 +286,8 @@ test("M11 a rejected thumbs batch stores the earlier one and sends no more", asy
   let n = 0;
   const api = fakeApi({
     list: async () => answer({ items }),
-    thumbs: async (token, files) => {
-      api.calls.thumbs.push([token, files]);
+    thumbs: async (token, files, size) => {
+      api.calls.thumbs.push([token, files, size]);
       n += 1;
       if (n === 2) throw new Error("boom");
       const thumbs = {};
@@ -287,6 +301,63 @@ test("M11 a rejected thumbs batch stores the earlier one and sends no more", asy
   assert.equal(browser.state.thumbs.size, 20);
   assert.equal(api.calls.thumbs.length, 2);
   assert.equal(browser.state.error, null);
+});
+
+test("M11b preview asks with size 1200 for one file and caches the answer for a second tap", async () => {
+  const slow = deferred();
+  const api = fakeApi({
+    thumbs: async (token, files, size) => {
+      api.calls.thumbs.push([token, files, size]);
+      return slow.promise;
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const item = fileItem("A");
+  const first = browser.preview(item);
+  const second = browser.preview(item);
+  assert.equal(api.calls.thumbs.length, 1, "a double tap is one request");
+  assert.deepEqual(api.calls.thumbs[0][1], [{ id: "A", t: "tA" }]);
+  assert.equal(api.calls.thumbs[0][2], PREVIEW_SIZE);
+  slow.resolve({ ok: true, thumbs: { A: "data:image/png;base64,BB" } });
+  assert.equal(await first, "data:image/png;base64,BB");
+  assert.equal(await second, "data:image/png;base64,BB");
+  assert.equal(await browser.preview(item), "data:image/png;base64,BB");
+  assert.equal(api.calls.thumbs.length, 1, "a cached preview costs nothing");
+});
+
+test("M11c a failed preview is null and a later tap asks again", async () => {
+  let n = 0;
+  const api = fakeApi({
+    thumbs: async (token, files, size) => {
+      api.calls.thumbs.push([token, files, size]);
+      n += 1;
+      if (n === 1) throw new Error("boom");
+      return { ok: true, thumbs: { A: "data:image/png;base64,CC" } };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const item = fileItem("A");
+  assert.equal(await browser.preview(item), null);
+  assert.equal(browser.state.error, null);
+  assert.equal(await browser.preview(item), "data:image/png;base64,CC");
+  assert.equal(api.calls.thumbs.length, 2);
+});
+
+test("M11d an ok answer with null or a non-image value is null, an auth error logs out", async () => {
+  let answer = { ok: true, thumbs: { A: null } };
+  const api = fakeApi({
+    thumbs: async () => answer,
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.preview(fileItem("A")), null);
+  answer = { ok: true, thumbs: { A: "https://x/y.jpg" } };
+  assert.equal(await browser.preview(fileItem("A")), null);
+  answer = { ok: false, error: "auth" };
+  assert.equal(await browser.preview(fileItem("A")), null);
+  assert.equal(browser.state.view, "login");
 });
 
 test("M12 getLink stores url and a null expiresAt", async () => {
@@ -424,4 +495,20 @@ test("X3 mock tree: root folders, three files, a link of the first", async () =>
   });
   assert.equal(linkAnswer.ok, true);
   assert.ok(linkAnswer.url.startsWith("https://drive.google.com/"));
+});
+
+test("X4 mock thumbs take size 320 and 1200 and reject other sizes or two files at 1200", async () => {
+  const fetchFn = createFetch();
+  const { token } = await login({ endpoint: MOCK_ENDPOINT, fetchFn, password: "mock-pass" });
+  const file = { id: "file-img-0001", t: "t" };
+  const small = await fetchThumbs({ endpoint: MOCK_ENDPOINT, fetchFn, token, files: [file], size: 320 });
+  assert.equal(small.ok, true);
+  assert.match(small.thumbs["file-img-0001"], /^data:image\/png;base64,/);
+  const big = await fetchThumbs({ endpoint: MOCK_ENDPOINT, fetchFn, token, files: [file], size: 1200 });
+  assert.equal(big.ok, true);
+  assert.match(big.thumbs["file-img-0001"], /^data:image\/png;base64,/);
+  const bad = await fetchThumbs({ endpoint: MOCK_ENDPOINT, fetchFn, token, files: [file], size: 640 });
+  assert.deepEqual(bad, { ok: false, error: "bad_request" });
+  const two = await fetchThumbs({ endpoint: MOCK_ENDPOINT, fetchFn, token, files: [file, file], size: 1200 });
+  assert.deepEqual(two, { ok: false, error: "bad_request" });
 });

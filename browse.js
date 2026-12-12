@@ -4,6 +4,8 @@
 
 export const TOKEN_KEY = "cloudup.token";
 export const THUMB_BATCH = 20;
+export const THUMB_SIZE = 320;
+export const PREVIEW_SIZE = 1200;
 
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const UNKNOWN_TEXT = "เซิร์ฟเวอร์มีปัญหา ลองใหม่อีกครั้ง";
@@ -50,7 +52,7 @@ export function fileKind(mime) {
 
 /**
  * Build the files-screen model.
- * `api` = { login(password), list(token, folder, pageToken), thumbs(token, files), link(token, file) };
+ * `api` = { login(password), list(token, folder, pageToken), thumbs(token, files, size), link(token, file) };
  * promises of the server's JSON; a rejection means a network failure.
  * `storage` = { getItem, setItem, removeItem } (localStorage shaped).
  * `onChange` runs after every state change.
@@ -66,6 +68,10 @@ export function createBrowser({ api, storage, onChange }) {
     thumbs: new Map(),
     links: new Map(),
   };
+
+  // Large previews, per file id, for this page session. A pending request is
+  // stored too, so a second tap while loading joins it instead of repeating it.
+  const previews = new Map();
 
   const tick = () => {
     if (onChange) onChange();
@@ -227,7 +233,7 @@ export function createBrowser({ api, storage, onChange }) {
       if (mine !== seq) return;
       let answer;
       try {
-        answer = await api.thumbs(token, batch.map(({ id, t }) => ({ id, t })));
+        answer = await api.thumbs(token, batch.map(({ id, t }) => ({ id, t })), THUMB_SIZE);
       } catch {
         // A dead batch only stops this run; no error on screen.
         return;
@@ -243,6 +249,33 @@ export function createBrowser({ api, storage, onChange }) {
       }
       tick();
     }
+  }
+
+  /**
+   * Large preview for one file: the data URI, or null when it cannot be had.
+   * Cached per id for the session; a failed id is dropped so a later tap retries.
+   */
+  async function preview(item) {
+    if (!item || !item.id) return null;
+    if (previews.has(item.id)) return previews.get(item.id);
+    const run = (async () => {
+      let answer;
+      try {
+        answer = await api.thumbs(token, [{ id: item.id, t: item.t }], PREVIEW_SIZE);
+      } catch {
+        return null;
+      }
+      if (!answer || answer.ok === false) {
+        if (answer && answer.error === "auth") failAuth();
+        return null;
+      }
+      const src = (answer.thumbs || {})[item.id];
+      return typeof src === "string" && src.startsWith("data:image/") ? src : null;
+    })();
+    previews.set(item.id, run);
+    const src = await run;
+    if (!src && previews.get(item.id) === run) previews.delete(item.id);
+    return src;
   }
 
   async function getLink(item) {
@@ -279,5 +312,5 @@ export function createBrowser({ api, storage, onChange }) {
     tick();
   }
 
-  return { state, start, login, open, up, more, loadThumbs, getLink, logout };
+  return { state, start, login, open, up, more, loadThumbs, preview, getLink, logout };
 }

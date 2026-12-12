@@ -82,6 +82,11 @@ function browseAnswer(body) {
     };
   }
   if (body.action === "thumbs") {
+    const preview = body.size === 1200;
+    if (body.size !== undefined && body.size !== 320 && !preview) {
+      return { ok: false, error: "bad_request" };
+    }
+    if (preview && (body.files || []).length !== 1) return { ok: false, error: "bad_request" };
     const thumbs = {};
     for (const entry of body.files || []) {
       const meta = BROWSER_META[entry.id];

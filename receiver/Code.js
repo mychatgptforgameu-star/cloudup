@@ -19,9 +19,10 @@
  *   POST {"action":"list", "token":..., "folderId":..., "t":..., "pageToken":...}
  *     -> {"ok":true,"folderId":<id null>,"items":[Item],"nextPageToken":<string null>}
  *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_id"|"bad_page"|"not_found"|"drive_<status>"|"server"}
- *   POST {"action":"thumbs", "token":..., "files":[{"id":...,"t":...} x 1..20]}
+ *   POST {"action":"thumbs", "token":..., "files":[{"id":...,"t":...} x 1..20], "size":...}
+ *     size absent or 320: list mode (1..20 files); size 1200: preview (exactly 1 file)
  *     -> {"ok":true,"thumbs":{"<id>":<data uri or null>}}
- *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_ids"|"bad_id"|"not_found"|"server"}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_request"|"bad_ids"|"bad_id"|"not_found"|"server"}
  *   POST {"action":"link", "token":..., "id":..., "t":...}
  *     -> {"ok":true,"url":<webContentLink>,"name":<string>,"size":<number null>,"expiresAt":<ms null>}
  *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_id"|"not_found"|"no_download"|"drive_<status>"|"server"}
@@ -42,7 +43,10 @@ const FOLDER_MIME = "application/vnd.google-apps.folder";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const ID_RE = /^[A-Za-z0-9_-]{10,100}$/;
 const THUMB_MAX = 20;
-const THUMB_MAX_BYTES = 100000;
+const THUMB_SIZE_LIST = 320;
+const THUMB_SIZE_PREVIEW = 1200;
+const THUMB_MAX_BYTES = 120000;
+const THUMB_PREVIEW_MAX_BYTES = 1500000;
 const SHARE_MIN_SEC = 1800;
 const SHARE_MAX_SEC = 21600;
 const SHARE_BYTES_PER_SEC = 250000;
@@ -341,6 +345,11 @@ function handleList_(body) {
   });
 }
 
+/** Swap a trailing `=s<digits>` for `=s<size>`, or append it. */
+function thumbUrl_(link, size) {
+  return link.replace(/=s\d+$/, "") + "=s" + size;
+}
+
 /** C3, D9. Thumbnails as data: URIs; every requested id appears in the answer. */
 function handleThumbs_(body) {
   const secret = secret_();
@@ -350,9 +359,23 @@ function handleThumbs_(body) {
   if (!tokenOk_(secret, body.token)) {
     return jsonOut({ ok: false, error: "auth" });
   }
+  let size = THUMB_SIZE_LIST;
+  if (body.size !== undefined) {
+    if (body.size === THUMB_SIZE_LIST) {
+      size = THUMB_SIZE_LIST;
+    } else if (body.size === THUMB_SIZE_PREVIEW) {
+      size = THUMB_SIZE_PREVIEW;
+    } else {
+      return jsonOut({ ok: false, error: "bad_request" });
+    }
+  }
+  const preview = size === THUMB_SIZE_PREVIEW;
   const files = body.files;
   if (!Array.isArray(files) || files.length < 1 || files.length > THUMB_MAX) {
     return jsonOut({ ok: false, error: "bad_ids" });
+  }
+  if (preview && files.length !== 1) {
+    return jsonOut({ ok: false, error: "bad_request" });
   }
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -394,7 +417,7 @@ function handleThumbs_(body) {
     if (typeof data.thumbnailLink !== "string" || !THUMB_HOST_RE.test(data.thumbnailLink)) {
       return null;
     }
-    return data.thumbnailLink;
+    return thumbUrl_(data.thumbnailLink, size);
   });
 
   const wanted = [];
@@ -425,7 +448,7 @@ function handleThumbs_(body) {
         continue;
       }
       const bytes = res.getContent();
-      if (!bytes || bytes.length > THUMB_MAX_BYTES) {
+      if (!bytes || bytes.length > (preview ? THUMB_PREVIEW_MAX_BYTES : THUMB_MAX_BYTES)) {
         continue;
       }
       values[wanted[i].index] = "data:" + String(ct).split(";")[0].trim().toLowerCase() +

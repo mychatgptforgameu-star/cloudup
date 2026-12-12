@@ -743,10 +743,10 @@ test("H1 two thumbnails come back as data URIs fetched with the Bearer header", 
   const a = "FILE000001";
   const b = "FILE000002";
   const jpeg = [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10];
-  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a", hasThumbnail: true });
-  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b", hasThumbnail: true });
-  h.thumb("https://lh3.googleusercontent.com/a", { bytes: jpeg });
-  h.thumb("https://lh3.googleusercontent.com/b", { bytes: jpeg });
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220", hasThumbnail: true });
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b=s220", hasThumbnail: true });
+  h.thumb("https://lh3.googleusercontent.com/a=s320", { bytes: jpeg });
+  h.thumb("https://lh3.googleusercontent.com/b=s320", { bytes: jpeg });
   const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]);
   const expected = "data:image/jpeg;base64," + Buffer.from(jpeg).toString("base64");
   assert.equal(r.body.ok, true);
@@ -754,7 +754,7 @@ test("H1 two thumbnails come back as data URIs fetched with the Bearer header", 
   assert.equal(r.body.thumbs[b], expected);
   assert.equal(h.fetchCalls.length, 4);
   assert.equal(h.fetchCalls[0].url, DRIVE + "/files/" + a + "?fields=" + META_FIELDS);
-  assert.equal(h.fetchCalls[2].url, "https://lh3.googleusercontent.com/a");
+  assert.equal(h.fetchCalls[2].url, "https://lh3.googleusercontent.com/a=s320");
   assert.equal(h.fetchCalls[2].opts.headers.Authorization, BEARER);
   assert.equal(h.fetchCalls[3].opts.headers.Authorization, BEARER);
 });
@@ -797,28 +797,28 @@ test("H5 a 403 thumbnail is null while the other is a data URI", () => {
   const h = setup();
   const a = "FILE000001";
   const b = "FILE000002";
-  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a" });
-  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b" });
-  h.thumb("https://lh3.googleusercontent.com/a", { status: 403, headers: {} });
-  h.thumb("https://lh3.googleusercontent.com/b", { bytes: [1, 2, 3] });
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b=s220" });
+  h.thumb("https://lh3.googleusercontent.com/a=s320", { status: 403, headers: {} });
+  h.thumb("https://lh3.googleusercontent.com/b=s320", { bytes: [1, 2, 3] });
   const r = h.postThumbs([{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }]);
   assert.equal(r.body.thumbs[a], null);
   assert.equal(r.body.thumbs[b], "data:image/jpeg;base64," + Buffer.from([1, 2, 3]).toString("base64"));
 });
 
-test("H6 foreign host, non-image type and 100001 bytes are null; 100000 bytes is a data URI", () => {
+test("H6 foreign host, non-image type and 120001 bytes are null; 120000 bytes is a data URI", () => {
   const h = setup();
   const ids = ["FILE000011", "FILE000012", "FILE000013", "FILE000014"];
   h.fileOf(ids[0], { thumbnailLink: "https://evil.example/x.jpg" });
-  h.fileOf(ids[1], { thumbnailLink: "https://lh3.googleusercontent.com/html" });
-  h.thumb("https://lh3.googleusercontent.com/html", { headers: { "Content-Type": "text/html; charset=utf-8" } });
-  h.fileOf(ids[2], { thumbnailLink: "https://lh3.googleusercontent.com/big" });
-  h.thumb("https://lh3.googleusercontent.com/big", {
-    bytes: Array.from({ length: 100001 }, (_, i) => i % 256)
+  h.fileOf(ids[1], { thumbnailLink: "https://lh3.googleusercontent.com/html=s220" });
+  h.thumb("https://lh3.googleusercontent.com/html=s320", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  h.fileOf(ids[2], { thumbnailLink: "https://lh3.googleusercontent.com/big=s220" });
+  h.thumb("https://lh3.googleusercontent.com/big=s320", {
+    bytes: Array.from({ length: 120001 }, (_, i) => i % 256)
   });
-  const ok100 = Array.from({ length: 100000 }, (_, i) => i % 256);
-  h.fileOf(ids[3], { thumbnailLink: "https://lh3.googleusercontent.com/ok" });
-  h.thumb("https://lh3.googleusercontent.com/ok", { bytes: ok100 });
+  const ok100 = Array.from({ length: 120000 }, (_, i) => i % 256);
+  h.fileOf(ids[3], { thumbnailLink: "https://lh3.googleusercontent.com/ok=s220" });
+  h.thumb("https://lh3.googleusercontent.com/ok=s320", { bytes: ok100 });
   const r = h.postThumbs(ids.map((id) => ({ id, t: ticketOf(id) })));
   assert.equal(r.body.ok, true);
   assert.equal(r.body.thumbs[ids[0]], null);
@@ -826,7 +826,99 @@ test("H6 foreign host, non-image type and 100001 bytes are null; 100000 bytes is
   assert.equal(r.body.thumbs[ids[1]], null);
   assert.equal(r.body.thumbs[ids[2]], null);
   assert.equal(r.body.thumbs[ids[3]], "data:image/jpeg;base64," + Buffer.from(ok100).toString("base64"));
-  assert.ok(h.fetchCalls.some((c) => c.url === "https://lh3.googleusercontent.com/big"));
+  assert.ok(h.fetchCalls.some((c) => c.url === "https://lh3.googleusercontent.com/big=s320"));
+});
+
+// --- thumb size: list 320 (default) / preview 1200 ---
+
+const bytesOf = (n) => Array.from({ length: n }, (_, i) => i % 256);
+
+test("TA no size and size 320 both fetch =s320; 120000 bytes pass the list cap", () => {
+  const h = setup();
+  const a = "FILE000021";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h.thumb("https://lh3.googleusercontent.com/a=s320", { bytes: bytesOf(120000) });
+  const plain = h.postThumbs([{ id: a, t: ticketOf(a) }]);
+  assert.equal(plain.body.thumbs[a], "data:image/jpeg;base64," + Buffer.from(bytesOf(120000)).toString("base64"));
+  const h2 = setup();
+  h2.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h2.thumb("https://lh3.googleusercontent.com/a=s320", { bytes: [1, 2, 3] });
+  const sized = h2.post({ action: "thumbs", token: h2.token(), files: [{ id: a, t: ticketOf(a) }], size: 320 });
+  assert.equal(sized.body.ok, true);
+  assert.equal(sized.body.thumbs[a], "data:image/jpeg;base64," + Buffer.from([1, 2, 3]).toString("base64"));
+  assert.equal(h2.fetchCalls[1].url, "https://lh3.googleusercontent.com/a=s320");
+});
+
+test("TB size 1200 fetches =s1200 for one file and accepts 1500000 bytes", () => {
+  const h = setup();
+  const a = "FILE000022";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a=s220" });
+  h.thumb("https://lh3.googleusercontent.com/a=s1200", { bytes: bytesOf(1500000) });
+  const r = h.post({ action: "thumbs", token: h.token(), files: [{ id: a, t: ticketOf(a) }], size: 1200 });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[a], "data:image/jpeg;base64," + Buffer.from(bytesOf(1500000)).toString("base64"));
+  assert.equal(h.fetchCalls[1].url, "https://lh3.googleusercontent.com/a=s1200");
+});
+
+test("TC a preview over 1500001 bytes is null while the list cap never applies to it", () => {
+  const h = setup();
+  const a = "FILE000023";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a" });
+  h.thumb("https://lh3.googleusercontent.com/a=s1200", { bytes: bytesOf(1500001) });
+  const r = h.post({ action: "thumbs", token: h.token(), files: [{ id: a, t: ticketOf(a) }], size: 1200 });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[a], null);
+});
+
+test("TD any other size is bad_request with no fetch", () => {
+  for (const size of [640, 1600, "320", 0, -1, null]) {
+    const h = setup();
+    const a = "FILE000024";
+    h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a" });
+    const r = h.post({ action: "thumbs", token: h.token(), files: [{ id: a, t: ticketOf(a) }], size });
+    assert.deepEqual(r.body, { ok: false, error: "bad_request" }, "size " + String(size));
+    assert.equal(h.fetchCalls.length, 0, "size " + String(size));
+  }
+});
+
+test("TE size 1200 with two files is bad_request", () => {
+  const h = setup();
+  const a = "FILE000025";
+  const b = "FILE000026";
+  h.fileOf(a, { thumbnailLink: "https://lh3.googleusercontent.com/a" });
+  h.fileOf(b, { thumbnailLink: "https://lh3.googleusercontent.com/b" });
+  const r = h.post({
+    action: "thumbs",
+    token: h.token(),
+    files: [{ id: a, t: ticketOf(a) }, { id: b, t: ticketOf(b) }],
+    size: 1200
+  });
+  assert.deepEqual(r.body, { ok: false, error: "bad_request" });
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("TF the =s rewrite replaces one trailing size, appends when absent, and the host check still runs", () => {
+  const h = setup();
+  const withSize = "FILE000027";
+  const without = "FILE000028";
+  const foreign = "FILE000029";
+  h.fileOf(withSize, { thumbnailLink: "https://lh3.googleusercontent.com/w=s220" });
+  h.fileOf(without, { thumbnailLink: "https://lh3.googleusercontent.com/w2" });
+  h.fileOf(foreign, { thumbnailLink: "https://evil.example/f=s220" });
+  h.thumb("https://lh3.googleusercontent.com/w=s320", { bytes: [9] });
+  h.thumb("https://lh3.googleusercontent.com/w2=s320", { bytes: [9] });
+  const r = h.postThumbs([
+    { id: withSize, t: ticketOf(withSize) },
+    { id: without, t: ticketOf(without) },
+    { id: foreign, t: ticketOf(foreign) }
+  ]);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.thumbs[withSize], "data:image/jpeg;base64," + Buffer.from([9]).toString("base64"));
+  assert.equal(r.body.thumbs[without], "data:image/jpeg;base64," + Buffer.from([9]).toString("base64"));
+  assert.equal(r.body.thumbs[foreign], null);
+  assert.ok(h.fetchCalls.some((c) => c.url === "https://lh3.googleusercontent.com/w=s320"));
+  assert.ok(h.fetchCalls.some((c) => c.url === "https://lh3.googleusercontent.com/w2=s320"));
+  assert.ok(!h.fetchCalls.some((c) => c.url === "https://evil.example/f=s320"));
 });
 
 // --- link (A2) ---

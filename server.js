@@ -71,10 +71,15 @@ export async function listFolder({ endpoint, fetchFn, token, folder, pageToken }
   return post({ endpoint, fetchFn, body, tag: "list" });
 }
 
-/** Fetch up to 20 thumbnails. `files` is 1..20 items of `{id, t}`. */
-export async function fetchThumbs({ endpoint, fetchFn, token, files }) {
+/**
+ * Fetch up to 20 thumbnails. `files` is 1..20 items of `{id, t}`.
+ * `size` is optional: 320 (list, default) or 1200 (single-file preview).
+ */
+export async function fetchThumbs({ endpoint, fetchFn, token, files, size }) {
   const picked = files.map(({ id, t }) => ({ id, t }));
-  return post({ endpoint, fetchFn, body: { action: "thumbs", token, files: picked }, tag: "thumbs" });
+  const body = { action: "thumbs", token, files: picked };
+  if (size !== undefined) body.size = size;
+  return post({ endpoint, fetchFn, body, tag: "thumbs" });
 }
 
 /** Ask for a temporary download link for one file. `file` is `{id, t}`. */
