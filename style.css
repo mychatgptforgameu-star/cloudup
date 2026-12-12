@@ -104,7 +104,6 @@ body {
 .logo {
   width: 48px;
   height: 48px;
-  grid-row: span 2;
 }
 
 h1 {
