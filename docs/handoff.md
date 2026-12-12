@@ -20,6 +20,7 @@ Updated: 2026-12-12 05:50
 ## Next steps
 1. APK delivered 12-12 11:55 (owner picked file host): https://gofile.io/d/Mib745xl (guest upload, md5 d8b21b55...; response incl. guestToken for deletion in `builds/gofile-upload.json`, gitignored, never print). Wait for the owner's real-phone test; gofile guest files can expire when not downloaded.
 3. iPhone users: web link https://mychatgptforgameu-star.github.io/cloudup/ (APK is Android only; native iOS needs Apple Developer US$99/yr, owner's call). 12-12 commit 16ae660: `apple-touch-icon.png` + iOS meta (`index.html:10-13`), MAX_CONCURRENT 3 (`app.js:15`), CHUNK_SIZE 16 MiB (`config.js:14`), sw cache v6; tests 37/37; live verified. iOS web uploads stop when Safari is closed or the screen locks.
+4. Web UI redesign LIVE 12-12 (commit 02ef1b0, owner: "ทำ ui ให้มันสวย ๆ และตัวหนังสือ น้อย ๆ"): matches Android (blue gradient #1E88E5->#26C6DA, cloud logo), 5 strings on ready screen, sticky `ส่งเลย`, compact rows, done banner, dark mode, blue `icon.svg`/`apple-touch-icon.png`, sw cache v7. Fable AD 7 -> 8.5/10 (`C:\Users\U\kimi-work\cloudup-shots\AD-2.md`); shots script `...\cloudup-shots\shoot.mjs <siteDir> <outDir>` (mock mode, 390x844 + 390x664); work copy `C:\Users\U\kimi-work\cloudup-web-ui`. Not seen on real iPhone Safari.
 2. Owner phone test: install (allow "unknown apps"), pick photos, check speed. Release key: debug keystore of this PC (`~/.android/debug.keystore`); updates must be built here or users reinstall.
 
 ## Open problems
