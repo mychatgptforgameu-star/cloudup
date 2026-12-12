@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 21:45
+Updated: 2026-12-12 23:20
 
 ## Status
 - Two clients, one server. Server: Apps Script `receiver/Code.js` (deployment AKfycbwdekH3...vML2HsGX, exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts` buildConfigField): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>`. Upload needs no login; viewing needs the password. Redeploy: PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>` (bash cwd case breaks clasp).
@@ -29,6 +29,8 @@ Updated: 2026-12-12 21:45
 6. BUILT + TESTED ON CI 12-12 21:45: native iOS app (owner "สมัครจ๊ะ" to Apple Developer US$99/yr, enrolling in person). Fable design + sheets P1-P14 `C:\Users\U\kimi-work\cloudup-ios\.kimi\` (DESIGN.md; Apple facts Main confirmed `C:\Users\U\kimi-work\cloudup-ios-p11\.kimi\FACTS-APPLE.md`). All 14 pieces merged locally (commits 235e025..22341ab): `ios/CloudUpCore` (Contracts, Wire, Stores, Engine, Screen; 94 tests), `ios/App` (Seams, Net/, Import/, Notifier, AppModel, DiagLog, Live, UI/, AppDelegate, CloudUpApp; 16 app tests), `ios/project.yml` (XcodeGen), icon `ios/App/Resources/Assets.xcassets/AppIcon.appiconset` (`ios/tools/make_icon.py`), CI `.github/workflows/ios.yml` (jobs core, app), manual `.github/workflows/ios-testflight.yml` + `ios/ci/ExportOptions.plist`. Main fixes over Kimi: liveTags main hop (`ios/App/Net/BackgroundUploader.swift:69`), deleteFiles path guard (`ios/App/AppModel.swift:280`), grace task holder (`ios/App/Live.swift:57-78`). No Swift compiler here: nothing compiled yet.
    Pushed (gh `workflow` scope granted by owner 21:25). CI run 48985921077 green: core "Executed 94 tests, with 0 failures", app "Executed 16 tests, with 0 failures", TEST SUCCEEDED. First run failed only in tests (arg order `ScreenTests.swift:40,149`, throwing overrides `StoresTests.swift:7,13`), fixed c10b850.
    After Apple enrollment approved (P14 For Main): register bundle id th.cloudup.app, app record, API key (Admin), 4 secrets ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_P8_BASE64/APPLE_TEAM_ID; first TestFlight upload = off-machine, owner OK first. Then device plan M1-M8 (DESIGN.md §12) + Fable look at real screenshots. Open owner question: notification permission asked at first pick (current) or never.
+
+7. DONE 12-12 23:15 files screen: view password changed by owner order (6 digits; file `C:\Users\U\.backup\cloudup\view-password.txt`, old backups `*.bak-20261212-2225`; made by `C:\Users\U\kimi-work\cloudup-live\setpass.mjs`, since make-secret.mjs refuses <8 chars). Thumbs s320 shown 64px + tap -> s1200 overlay (cap 1.5 MB) commit 7ece596; speed: login returns root list, server cache root_id + th320_<id> 6 h, client list/thumb cache `cloudup.lists`/`cloudup.thumbs` + prefetch newest day, commit 6f4161e. Receiver deployment @6, sw v11, tests page 106 + receiver 94. Live timing script `C:\Users\U\kimi-work\cloudup-live\timing.mjs`: login+root ~2 s (was 5.8), new folder ~1.3 s, preview ~3 s. Overlay tap not tested on a real phone.
 
 ## Open problems
 - Anyone with the app/link can upload into the owner's Drive (no key); 5 GB per file cap.
