@@ -1,0 +1,18 @@
+name: iOS
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: swift test
+        shell: bash
+        run: set -o pipefail; swift test --package-path ios/CloudUpCore 2>&1 | tee core-test.txt
