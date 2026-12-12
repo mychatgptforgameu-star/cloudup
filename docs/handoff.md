@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 16:30
+Updated: 2026-12-12 17:30
 
 ## Status
 - Two clients, one server. Server: Apps Script `receiver/Code.js` (deployment AKfycbwdekH3...vML2HsGX, exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts` buildConfigField): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>`. Upload needs no login; viewing needs the password. Redeploy: PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>` (bash cwd case breaks clasp).
@@ -25,6 +25,8 @@ Updated: 2026-12-12 16:30
 2. Owner phone test: install (allow "unknown apps"), pick photos, check speed. Release key: debug keystore of this PC (`~/.android/debug.keystore`); updates must be built here or users reinstall.
 
 5. DONE 12-12 16:30 (commit 60dd60c, live, sw v9; owner wants iPhone uploads to finish even if Safari closes / screen locks): web cannot run while iOS freezes it, so uploads now never lose progress: status query after any network error (`uploader.js:222`), abort + resume stalled uploads on visible/online (`app.js:91-123`, `:426-434`), retry keeps session, resume ledger `cloudup.resume` (`resume.js`; key name|size, head/tail 64 KiB fingerprint, 6 days) so a re-picked file continues; boot line "ค้าง N ไฟล์ · เลือกไฟล์เดิมเพื่อส่งต่อ". Tests 83. Headless e2e `C:\Users\U\kimi-work\cloudup-live\resume-e2e.mjs <siteDir>` (mock reopen resumes at 16 MiB). Share revocation after expiry verified live (`revoke.mjs`). WAITING owner: native iOS app needs Apple Developer US$99/yr (owner's money decision).
+
+6. IN PROGRESS 17:30: native iOS app (owner "สมัครจ๊ะ" to Apple Developer US$99/yr; owner enrolling in person, enrollment page opened). Fable design `C:\Users\U\kimi-work\cloudup-ios\.kimi\DESIGN.md` (Swift/SwiftUI, background URLSession whole-file PUT + status/tail recovery, pure package CloudUpCore, XcodeGen, CI on GitHub macOS) + sheets P1-P14 same folder; waves: 1 P1 | 2 P2 P3 P4 P6 P7 | 3 P5 P8 P10 P12 P13 | 4 P9 P14 | 5 P11. Drive X1-X3 verified live (`C:\Users\U\kimi-work\cloudup-live\x123.mjs`): cut whole-file PUT keeps 12 MiB, tail PUT completes -> risk K2 gone. P1 done + committed locally 235e025 (ios/, .github/workflows/ios.yml) but PUSH BLOCKED: gh token lacks `workflow` scope; owner must run `gh auth refresh -h github.com -s workflow` (classifier blocked Main). Wave 2 P2/P3/P4/P6 Kimi running in `C:\Users\U\kimi-work\cloudup-ios-p{2,3,4,6}` (each has P1's ios/ + `.kimi/orig-ios`). Before P7/P8/P10/P11/P12/P14: confirm V-facts DESIGN.md §2 via kimi-webfetch (context7 quota out). Uploading builds to Apple = off-machine, owner OK first.
 
 ## Open problems
 - Anyone with the app/link can upload into the owner's Drive (no key); 5 GB per file cap.
