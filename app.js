@@ -12,7 +12,7 @@ import { startUpload } from "./server.js";
 const DONE_KEY = "cloudup.done";
 const SENDER_KEY = "cloudup.sender";
 const MOCK_ENDPOINT = "https://script.google.com/macros/s/MOCK/exec";
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 3;
 const MOCK = /(?:^|[?&])mock=1(?:&|$)/.test(window.location.search);
 
 const state = {
