@@ -37,7 +37,7 @@ final class ScreenTests: XCTestCase {
         let state = ScreenModel.make(items: [
             item(id: "1", state: .importing),
             item(id: "2", state: .queued),
-            item(id: "3", state: .uploading, sent: 250),
+            item(id: "3", sent: 250, state: .uploading),
             item(id: "4", state: .done)
         ])
         XCTAssertEqual(state.rows[0].status, Texts.importing)
@@ -146,7 +146,7 @@ final class ScreenTests: XCTestCase {
         let state = ScreenModel.make(items: [
             item(id: "1", name: "one.bin", state: .importing),
             item(id: "2", name: "two.bin", state: .queued),
-            item(id: "3", name: "three.bin", state: .uploading, sent: 999),
+            item(id: "3", name: "three.bin", sent: 999, state: .uploading),
             item(id: "4", name: "four.bin", state: .done),
             item(id: "5", name: "five.bin", state: .failed, error: "stalled")
         ])

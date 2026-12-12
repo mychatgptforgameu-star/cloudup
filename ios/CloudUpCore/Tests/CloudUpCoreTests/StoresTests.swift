@@ -5,16 +5,16 @@ final class StoresTests: XCTestCase {
 
     private var dir: URL!
 
-    override func setUp() throws {
-        try super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
-    override func tearDown() throws {
+    override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: dir)
         dir = nil
-        try super.tearDown()
+        try super.tearDownWithError()
     }
 
     private var queuePath: URL {
