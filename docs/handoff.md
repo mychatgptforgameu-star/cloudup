@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 15:20
+Updated: 2026-12-12 16:30
 
 ## Status
 - Two clients, one server. Server: Apps Script `receiver/Code.js` (deployment AKfycbwdekH3...vML2HsGX, exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts` buildConfigField): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>`. Upload needs no login; viewing needs the password. Redeploy: PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>` (bash cwd case breaks clasp).
@@ -12,7 +12,7 @@ Updated: 2026-12-12 15:20
 ## Key files
 - `android/app/src/main/java/th/cloudup/app/core/{StartClient,DriveUploader,UploadJob}.kt` protocol; `UploadWorker.kt` queue worker; `UploadStore.kt`; `Enqueuer.kt`; `CloudupScreen.kt` UI; `Notifications.kt`.
 - Build: `android/build.ps1` (cpu-gate + heavy slot, hidden, BelowNormal): `-Tasks "testDebugUnitTest assembleRelease"`; APK at `android/app/build/outputs/apk/release/app-release.apk`. Work copy `C:\Users\U\kimi-work\cloudup-android\` (has `.kimi/e2e`, `.kimi/shots`).
-- Web: `app.js`, `server.js`, `uploader.js`, `config.js`; tests `node --test tests/` 65/65, receiver `node --test receiver/tests/` 74/74.
+- Web: `app.js`, `server.js`, `uploader.js`, `config.js`; tests `node --test tests/` 83/83, receiver `node --test receiver/tests/` 74/74.
 
 ## Test leftovers in owner's Drive (`อัปจากมือถือ/2026-12-12/`)
 - `ทดสอบระบบ/` (2 web tests), `apptest/` (2 empty `file-0` from the pre-fix run), `apptest2/`, `apptest2 to/` (app tests). `ไม่ระบุชื่อ/Screenshot_...` is the owner's own phone test. Owner may delete; never delete without asking.
@@ -23,6 +23,8 @@ Updated: 2026-12-12 15:20
 3. iPhone users: web link https://mychatgptforgameu-star.github.io/cloudup/ (APK is Android only; native iOS needs Apple Developer US$99/yr, owner's call). 12-12 commit 16ae660: `apple-touch-icon.png` + iOS meta (`index.html:10-13`), MAX_CONCURRENT 3 (`app.js:15`), CHUNK_SIZE 16 MiB (`config.js:14`), sw cache v6; tests 37/37; live verified. iOS web uploads stop when Safari is closed or the screen locks.
 4. Web UI redesign LIVE 12-12 (commit 02ef1b0, owner: "ทำ ui ให้มันสวย ๆ และตัวหนังสือ น้อย ๆ"): matches Android (blue gradient #1E88E5->#26C6DA, cloud logo), 5 strings on ready screen, sticky `ส่งเลย`, compact rows, done banner, dark mode, blue `icon.svg`/`apple-touch-icon.png`, sw cache v7. Fable AD 7 -> 8.5/10 (`C:\Users\U\kimi-work\cloudup-shots\AD-2.md`); shots script `...\cloudup-shots\shoot.mjs <siteDir> <outDir>` (mock mode, 390x844 + 390x664); work copy `C:\Users\U\kimi-work\cloudup-web-ui`. Not seen on real iPhone Safari.
 2. Owner phone test: install (allow "unknown apps"), pick photos, check speed. Release key: debug keystore of this PC (`~/.android/debug.keystore`); updates must be built here or users reinstall.
+
+5. DONE 12-12 16:30 (commit 60dd60c, live, sw v9; owner wants iPhone uploads to finish even if Safari closes / screen locks): web cannot run while iOS freezes it, so uploads now never lose progress: status query after any network error (`uploader.js:222`), abort + resume stalled uploads on visible/online (`app.js:91-123`, `:426-434`), retry keeps session, resume ledger `cloudup.resume` (`resume.js`; key name|size, head/tail 64 KiB fingerprint, 6 days) so a re-picked file continues; boot line "ค้าง N ไฟล์ · เลือกไฟล์เดิมเพื่อส่งต่อ". Tests 83. Headless e2e `C:\Users\U\kimi-work\cloudup-live\resume-e2e.mjs <siteDir>` (mock reopen resumes at 16 MiB). Share revocation after expiry verified live (`revoke.mjs`). WAITING owner: native iOS app needs Apple Developer US$99/yr (owner's money decision).
 
 ## Open problems
 - Anyone with the app/link can upload into the owner's Drive (no key); 5 GB per file cap.
