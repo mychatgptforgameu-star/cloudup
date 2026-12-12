@@ -8,6 +8,7 @@ import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
 import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
 import { startUpload, login, listFolder, fetchThumbs, getLink } from "./server.js";
+import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } from "./resume.js";
 import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
 
 const DONE_KEY = "cloudup.done";
@@ -29,6 +30,13 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+// Upload fetches get an AbortController each, so a page that comes back to the
+// foreground (or a network that returns) can drop every stalled request at once
+// and let uploader.js resync at the server's offset. Files-screen fetches use
+// state.fetchFn directly and are never aborted here.
+const uploads = new Set();
+const usedResumeKeys = new Set();
 
 const els = {
   notice: $("notice"),
@@ -77,6 +85,41 @@ function formatSize(bytes) {
   if (mb >= 1) return `${mb.toFixed(2)} MB`;
   const kb = bytes / 1024;
   return kb >= 1 ? `${Math.round(kb)} KB` : `${bytes} B`;
+}
+
+// --- abortable upload fetch ----------------------------------------------
+function uploadFetch(url, options = {}) {
+  const controller = new AbortController();
+  uploads.add(controller);
+  const done = () => uploads.delete(controller);
+  try {
+    return Promise.resolve(state.fetchFn(url, { ...options, signal: controller.signal })).finally(done);
+  } catch (err) {
+    done();
+    return Promise.reject(err);
+  }
+}
+
+function abortUploads() {
+  for (const controller of uploads) controller.abort();
+  uploads.clear();
+}
+
+// Page visible again or network back: drop stalled requests, then retry every
+// failed item from its own session URL (0 is the only safe place to start).
+function resumeUploads() {
+  abortUploads();
+  const failed = state.files.filter((f) => f.status === "failed");
+  if (failed.length === 0) return;
+  for (const item of failed) {
+    item.status = "pending";
+    item.error = "";
+    item.node.title = "";
+    renderFile(item);
+  }
+  state.paused = false;
+  updateControls();
+  pump();
 }
 
 // --- localStorage (always guarded) ---------------------------------------
@@ -329,9 +372,12 @@ function addFileEntry(file) {
   state.files.push(item);
   els.empty.hidden = true;
   updateControls();
-  fileKey(file).then((key) => {
+  item.fileKeyPromise = fileKey(file);
+  item.fileKeyPromise.then((key) => {
     item.key = key;
-  });
+  }).catch(() => {});
+  item.resumeKeyPromise = resumeKey(file).catch(() => "");
+  item.fingerprintPromise = fingerprint(file).catch(() => "");
   return item;
 }
 
@@ -378,10 +424,14 @@ async function releaseWakeLock() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && !state.paused && state.active > 0 && !state.wakeLock) {
+  if (document.visibilityState !== "visible") return;
+  if (!state.paused && state.active > 0 && !state.wakeLock) {
     requestWakeLock();
   }
+  resumeUploads();
 });
+
+window.addEventListener("online", resumeUploads);
 
 window.addEventListener("beforeunload", (event) => {
   if (state.active > 0) {
@@ -401,28 +451,50 @@ if ("serviceWorker" in navigator) {
 // --- queue ---------------------------------------------------------------
 async function runItem(item) {
   try {
-    if (item.key && isCached(item.key)) {
+    // Both keys may still be hashing when an item starts: wait for them.
+    const key = (await item.fileKeyPromise.catch(() => "")) || item.key;
+    item.key = key;
+    const zero = item.file.size === 0;
+    const rkey = zero ? "" : await item.resumeKeyPromise;
+    if (key && isCached(key)) {
       item.status = "skipped";
       item.loaded = item.file.size;
       renderFile(item);
       updateTotals();
       return;
     }
+    let fp = "";
+    if (rkey) {
+      fp = await item.fingerprintPromise;
+      // A resumed session from an earlier visit, but only for a file whose
+      // bytes match the entry; one picked file may use an entry only once.
+      if (!item.sessionUrl && fp && !usedResumeKeys.has(rkey)) {
+        const entry = findMatch(readLedger(storage, Date.now()), rkey, item.file.size, fp);
+        if (entry) {
+          item.sessionUrl = entry.url;
+          usedResumeKeys.add(rkey);
+        }
+      }
+    }
     const result = await uploadFile({
       file: item.file,
-      fetchFn: state.fetchFn,
+      fetchFn: uploadFetch,
       sessionUrl: item.sessionUrl,
       chunkSize: CHUNK_SIZE,
-      appProperties: item.key ? appPropertiesFor(item.key) : null,
+      appProperties: key ? appPropertiesFor(key) : null,
       startSession: () =>
         startUpload({
           endpoint: state.endpoint,
+          // Not abortable: an aborted start would fail the item at once.
           fetchFn: state.fetchFn,
           fileName: item.file.name,
           mimeType: item.file.type || "application/octet-stream",
           size: item.file.size,
           sender: readSender(),
         }),
+      onSession: (url) => {
+        if (rkey && fp) saveEntry(storage, rkey, { url, size: item.file.size, name: item.file.name, fp });
+      },
       onProgress: (loaded) => {
         item.loaded = loaded;
         renderFile(item);
@@ -435,12 +507,14 @@ async function runItem(item) {
       item.sessionUrl = null;
       state.doneCount += 1;
       cacheKey(item.key);
+      if (rkey) dropEntry(storage, rkey);
     } else if (result.status === "needAuth") {
       item.sessionUrl = result.sessionUrl || item.sessionUrl;
       item.status = "failed";
       item.error = "เซิร์ฟเวอร์ปฏิเสธ ลองใหม่";
       item.node.title = item.error;
     } else {
+      item.sessionUrl = result.sessionUrl || item.sessionUrl;
       item.status = "failed";
       item.error = result.error || "ไม่ทราบสาเหตุ";
       item.node.title = item.error;
@@ -542,6 +616,8 @@ async function boot() {
   setState("ready");
   updateControls();
   uiReady = true;
+  const waiting = Object.keys(readLedger(storage, Date.now())).length;
+  if (waiting > 0) els.statusLine.textContent = `ค้าง ${waiting} ไฟล์ · เลือกไฟล์เดิมเพื่อส่งต่อ`;
   applyRoute();
 }
 
@@ -568,7 +644,6 @@ if (els.retryBtn) {
       if (item.status === "failed") {
         item.status = "pending";
         item.error = "";
-        item.sessionUrl = null;
         renderFile(item);
       }
     }

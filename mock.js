@@ -4,6 +4,27 @@
 // can be exercised by a headless test.
 
 const FILES_URL = "https://www.googleapis.com/drive/v3/files";
+const SESSION_KEY = "cloudup.mock.sessions";
+
+// Open mock upload sessions are kept in localStorage, so a reload under
+// `?mock=1` can carry on at the byte the session already received.
+function loadSessions() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSessions(sessions) {
+  try {
+    localStorage.setItem(SESSION_KEY, JSON.stringify(Object.fromEntries(sessions)));
+  } catch {
+    /* storage may be blocked: stay in memory */
+  }
+}
 
 // --- fixed fixtures for the browse screen (mock only) ---------------------
 const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -105,10 +126,19 @@ function readQuoted(q, prefix) {
 export function createFetch() {
   const folders = new Map(); // id -> { name, parents }
   const files = []; // { id, name, appProperties, parents }
-  const sessions = new Map(); // id -> { total, received, index, injected }
+  const sessions = new Map(Object.entries(loadSessions())); // id -> { total, received, index, injected }
   let counter = 0;
   let sessionCount = 0;
-  const nextId = (prefix) => `${prefix}_${++counter}`;
+  for (const session of sessions.values()) {
+    sessionCount = Math.max(sessionCount, (Number(session.index) || 0) + 1);
+  }
+  const nextId = (prefix) => {
+    let id;
+    do {
+      id = `${prefix}_${++counter}`;
+    } while (sessions.has(id)); // a reload restarted the counter
+    return id;
+  };
 
   async function searchFolders(q) {
     const name = readQuoted(q, "name=");
@@ -140,6 +170,7 @@ export function createFetch() {
       if (body.action !== "start") return jsonResponse(browseAnswer(body));
       const id = nextId("session");
       sessions.set(id, {
+        id,
         name: body.fileName || "file",
         appProperties: {},
         parents: [],
@@ -148,6 +179,7 @@ export function createFetch() {
         index: sessionCount++,
         injected: false,
       });
+      saveSessions(sessions);
       return jsonResponse({ ok: true, uploadUrl: `https://mock.upload/session/${id}`, folder: "อัปจากมือถือ/mock/x" });
     }
 
@@ -155,6 +187,7 @@ export function createFetch() {
       const body = JSON.parse(options.body || "{}");
       const id = nextId("session");
       sessions.set(id, {
+        id,
         name: body.name || "file",
         appProperties: body.appProperties || {},
         parents: body.parents || [],
@@ -163,6 +196,7 @@ export function createFetch() {
         index: sessionCount++,
         injected: false,
       });
+      saveSessions(sessions);
       return jsonResponse({}, 200, { Location: `https://mock.upload/session/${id}` });
     }
 
@@ -184,6 +218,7 @@ export function createFetch() {
 
       if (session.index === 1 && range.startsWith("bytes 0-") && !session.injected) {
         session.injected = true;
+        saveSessions(sessions);
         return new Response("", { status: 503 });
       }
 
@@ -191,10 +226,13 @@ export function createFetch() {
       if (!match) return new Response("", { status: 400 });
       const end = Number(match[2]);
       session.received = Math.max(session.received, end + 1);
+      saveSessions(sessions);
 
       if (session.received >= session.total) {
         const fileId = nextId("file");
         files.push({ id: fileId, name: session.name, appProperties: session.appProperties, parents: session.parents });
+        sessions.delete(id);
+        saveSessions(sessions);
         return jsonResponse({ id: fileId, name: session.name });
       }
       return new Response("", { status: 308, headers: { Range: `bytes=0-${session.received - 1}` } });

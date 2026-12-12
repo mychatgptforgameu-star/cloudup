@@ -220,9 +220,11 @@ test("repeated network errors end in a status query that resumes", async () => {
   });
   assert.equal(result.status, "done");
   assert.equal(result.id, "id-net");
-  assert.deepEqual(sleeps, [1000, 2000, 4000, 8000, 16000, 32000]);
+  // Every network error now runs a status query first (D1), so the backoff of
+  // the first error restarts after each resync that makes no progress.
+  assert.deepEqual(sleeps, [1000, 1000, 2000, 4000, 8000, 16000]);
   const statusQueries = puts(fetchFn).filter((c) => c.options.headers["Content-Range"] === `bytes */${size}`);
-  assert.equal(statusQueries.length, 1);
+  assert.equal(statusQueries.length, 6);
   assert.ok(!statusQueries[0].options.body);
 });
 
@@ -381,4 +383,144 @@ test("startSession is retried for a restart and a 0-byte file uses it too", asyn
   assert.equal(result.id, "id-empty");
   assert.equal(started, 1);
   assert.equal(posts(fetchFn).length, 0);
+});
+
+// --- R1: network errors resync, a passed-in session URL resumes -----------
+
+function statusQueryCount(fetchFn, size) {
+  return puts(fetchFn).filter((c) => c.options.headers["Content-Range"] === `bytes */${size}`).length;
+}
+
+test("a thrown fetch mid-file: the next call is a status query and upload resumes there", async () => {
+  const chunk = 256 * 1024;
+  const size = chunk * 2;
+  let thrown = false;
+  const fetchFn = recorder((url, options) => {
+    if (options.method === "POST") return new Response("", { status: 200, headers: { Location: SESSION } });
+    const range = options.headers["Content-Range"];
+    if (range === `bytes */${size}`) return new Response("", { status: 308, headers: { Range: `bytes=0-${chunk - 1}` } });
+    if (!thrown) {
+      thrown = true;
+      throw new Error("network down");
+    }
+    return new Response(JSON.stringify({ id: "id-heal" }), { status: 200 });
+  });
+  const result = await uploadFile({ file: makeFile(size), folderId: "F", token: "t", fetchFn, sleep: noSleep, chunkSize: chunk });
+  assert.equal(result.status, "done");
+  assert.equal(result.id, "id-heal");
+  const sent = puts(fetchFn);
+  assert.equal(sent.length, 3);
+  assert.equal(sent[1].options.headers["Content-Range"], `bytes */${size}`);
+  assert.ok(!sent[1].options.body);
+  assert.equal(sent[2].options.headers["Content-Range"], `bytes ${chunk}-${size - 1}/${size}`);
+  assert.equal(sent[2].options.body.size, chunk);
+});
+
+test("a passed-in session URL: the first call is a status query and the upload resumes at its offset", async () => {
+  const chunk = 256 * 1024;
+  const size = chunk * 2;
+  const fetchFn = recorder((url, options) => {
+    const range = options.headers["Content-Range"];
+    if (range === `bytes */${size}`) return new Response("", { status: 308, headers: { Range: `bytes=0-${chunk - 1}` } });
+    return new Response(JSON.stringify({ id: "id-ps" }), { status: 200 });
+  });
+  const result = await uploadFile({
+    file: makeFile(size),
+    folderId: "F",
+    token: "t",
+    fetchFn,
+    sleep: noSleep,
+    chunkSize: chunk,
+    sessionUrl: SESSION,
+  });
+  assert.equal(result.status, "done");
+  assert.equal(fetchFn.calls[0].options.method, "PUT");
+  assert.equal(fetchFn.calls[0].url, SESSION);
+  assert.equal(fetchFn.calls[0].options.headers["Content-Range"], `bytes */${size}`);
+  assert.equal(puts(fetchFn).length, 2);
+  assert.equal(puts(fetchFn)[1].options.headers["Content-Range"], `bytes ${chunk}-${size - 1}/${size}`);
+});
+
+test("a passed-in session answered 200: done with no chunk PUT", async () => {
+  const fetchFn = recorder((url, options) => {
+    assert.equal(options.headers["Content-Range"], "bytes */10");
+    return new Response(JSON.stringify({ id: "id-done" }), { status: 200 });
+  });
+  const result = await uploadFile({ file: makeFile(10), fetchFn, sleep: noSleep, sessionUrl: SESSION });
+  assert.equal(result.status, "done");
+  assert.equal(result.id, "id-done");
+  assert.equal(fetchFn.calls.length, 1);
+});
+
+test("a passed-in session answered 404: a new session starts and onSession gets it", async () => {
+  const fetchFn = recorder((url, options) => {
+    if (options.headers["Content-Range"] === "bytes */4") return new Response("", { status: 404 });
+    return new Response(JSON.stringify({ id: "id-new" }), { status: 200 });
+  });
+  const seen = [];
+  const result = await uploadFile({
+    file: makeFile(4),
+    fetchFn,
+    sleep: noSleep,
+    sessionUrl: "https://mock.upload/session/gone",
+    startSession: async () => SESSION,
+    onSession: (url) => seen.push(url),
+  });
+  assert.equal(result.status, "done");
+  assert.deepEqual(seen, [SESSION]);
+  assert.equal(puts(fetchFn)[1].url, SESSION);
+});
+
+test("a failed result carries the session URL", async () => {
+  const fetchFn = recorder((url, options) => {
+    if (options.headers["Content-Range"] === "bytes */4") return new Response("", { status: 308 });
+    return new Response("", { status: 400 });
+  });
+  const result = await uploadFile({ file: makeFile(4), fetchFn, sleep: noSleep, sessionUrl: SESSION });
+  assert.equal(result.status, "failed");
+  assert.match(result.error, /400/);
+  assert.equal(result.sessionUrl, SESSION);
+});
+
+test("onSession is called once for a normal upload", async () => {
+  const fetchFn = recorder(() => new Response(JSON.stringify({ id: "x" }), { status: 200 }));
+  const seen = [];
+  const result = await uploadFile({
+    file: makeFile(2),
+    fetchFn,
+    sleep: noSleep,
+    startSession: async () => SESSION,
+    onSession: (url) => seen.push(url),
+  });
+  assert.equal(result.status, "done");
+  assert.deepEqual(seen, [SESSION]);
+});
+
+test("aborts do not count toward MAX_ATTEMPTS: a long run of aborts still completes", async () => {
+  const chunk = 256 * 1024;
+  const size = chunk * 2;
+  let aborts = 0;
+  const sleeps = [];
+  const fetchFn = recorder((url, options) => {
+    const range = options.headers["Content-Range"];
+    if (range === `bytes */${size}`) return new Response("", { status: 308, headers: { Range: `bytes=0-${chunk - 1}` } });
+    if (aborts < 8) {
+      aborts += 1;
+      throw new DOMException("aborted", "AbortError");
+    }
+    return new Response(JSON.stringify({ id: "id-ab" }), { status: 200 });
+  });
+  const result = await uploadFile({
+    file: makeFile(size),
+    fetchFn,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+    chunkSize: chunk,
+    startSession: async () => SESSION,
+  });
+  assert.equal(result.status, "done", result.error);
+  assert.equal(aborts, 8);
+  assert.deepEqual(sleeps, []);
+  assert.equal(statusQueryCount(fetchFn, size), 8);
 });
