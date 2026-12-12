@@ -633,6 +633,7 @@ body[data-state="done"] .total {
 
 .fitem-thumb-btn {
   display: block;
+  position: relative;
   width: 64px;
   height: 64px;
   padding: 0;
@@ -640,6 +641,29 @@ body[data-state="done"] .total {
   border-radius: 10px;
   background: none;
   cursor: zoom-in;
+}
+
+.fitem-play {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.fitem-play::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: -6px 0 0 -2.5px;
+  border-left: 9px solid #fff;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
 }
 
 .fitem-thumb-btn .fitem-thumb {

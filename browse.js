@@ -11,6 +11,9 @@ export const THUMB_CACHE_MAX_CHARS = 60000;
 export const THUMB_BATCH = 20;
 export const THUMB_SIZE = 320;
 export const PREVIEW_SIZE = 1200;
+// Drive makes video thumbs a while after upload: quiet re-lists of the same
+// folder, one per delay, while a listed picture or video still lacks a thumb.
+export const RETHUMB_DELAYS = [10000, 20000, 40000, 80000];
 
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const UNKNOWN_TEXT = "เซิร์ฟเวอร์มีปัญหา ลองใหม่อีกครั้ง";
@@ -62,7 +65,15 @@ export function fileKind(mime) {
  * `storage` = { getItem, setItem, removeItem } (localStorage shaped).
  * `onChange` runs after every state change.
  */
-export function createBrowser({ api, storage, onChange }) {
+export function createBrowser({
+  api,
+  storage,
+  onChange,
+  schedule = (fn, ms) => {
+    const t = setTimeout(fn, ms);
+    if (t && typeof t.unref === "function") t.unref();
+  },
+}) {
   const state = {
     view: "login",
     busy: false,
@@ -87,6 +98,8 @@ export function createBrowser({ api, storage, onChange }) {
   let seq = 0;
   // S5: the newest-day prefetch runs once per login.
   let prefetched = false;
+  // Index into RETHUMB_DELAYS; resets on every navigation.
+  let rethumbTry = 0;
 
   function readToken() {
     try {
@@ -218,18 +231,48 @@ export function createBrowser({ api, storage, onChange }) {
     dropToken();
     clearCaches();
     prefetched = false;
+    rethumbTry = 0;
     state.view = "login";
     state.busy = false;
     state.error = "auth";
     tick();
   }
 
+  /** True when a listed picture or video may still get a thumb on the server. */
+  function needsThumb(items) {
+    return items.some((item) => {
+      if (!item) return false;
+      const kind = fileKind(item.mimeType);
+      return (kind === "image" || kind === "video") && item.hasThumb !== true;
+    });
+  }
+
+  /** Plans the next quiet re-list of the open folder while thumbs are missing. */
+  function planRethumb(items, mine) {
+    if (!needsThumb(items)) {
+      rethumbTry = 0;
+      return;
+    }
+    if (rethumbTry >= RETHUMB_DELAYS.length) return;
+    const delay = RETHUMB_DELAYS[rethumbTry];
+    rethumbTry += 1;
+    const key = folderKey(topFolder());
+    schedule(() => {
+      // Only while this run is still the latest and the list is on screen; a
+      // navigation meanwhile makes the timer a no-op.
+      if (seq !== mine || state.view !== "list") return;
+      if (folderKey(topFolder()) !== key) return;
+      loadPage(topFolder(), null, false, true, true);
+    }, delay);
+  }
+
   // One list call. `append` adds to the current items (paging) instead of
   // replacing them. `background` is the refresh behind a cached listing: it
   // keeps the view usable, keeps the cache on a network error, re-renders only
   // on a change, and drops the folder's cache entry when it is gone.
+  // `quiet` also keeps state.error as it is (the thumb re-list).
   // Resolves to the answer, or null when dropped or failed.
-  async function loadPage(folder, pageToken, append, background) {
+  async function loadPage(folder, pageToken, append, background, quiet) {
     const mine = ++seq;
     if (!background) {
       state.busy = true;
@@ -253,7 +296,7 @@ export function createBrowser({ api, storage, onChange }) {
         return null;
       }
       if (background && answer && answer.error === "not_found") dropCachedList(folderKey(folder));
-      state.error = (answer && answer.error) || "server";
+      if (!quiet) state.error = (answer && answer.error) || "server";
       tick();
       return null;
     }
@@ -274,6 +317,7 @@ export function createBrowser({ api, storage, onChange }) {
       cacheList(folderKey(folder), items, next);
       tick();
     }
+    if (!append) planRethumb(items, mine);
     return answer;
   }
 
@@ -317,6 +361,7 @@ export function createBrowser({ api, storage, onChange }) {
 
   async function start() {
     token = readToken();
+    rethumbTry = 0;
     if (!token) {
       state.view = "login";
       tick();
@@ -334,6 +379,7 @@ export function createBrowser({ api, storage, onChange }) {
   async function login(password) {
     state.busy = true;
     state.error = null;
+    rethumbTry = 0;
     tick();
     let answer;
     try {
@@ -376,6 +422,7 @@ export function createBrowser({ api, storage, onChange }) {
   async function open(item) {
     state.stack.push({ id: item.id, t: item.t, name: item.name });
     state.error = null;
+    rethumbTry = 0;
     resetLists();
     const fromCache = showCached(item.id);
     if (!fromCache) tick();
@@ -386,6 +433,7 @@ export function createBrowser({ api, storage, onChange }) {
     if (state.stack.length === 0) return false;
     state.stack.pop();
     state.error = null;
+    rethumbTry = 0;
     resetLists();
     const top = topFolder();
     const fromCache = showCached(folderKey(top));
@@ -493,9 +541,11 @@ export function createBrowser({ api, storage, onChange }) {
 
   function logout() {
     token = null;
+    seq += 1;
     dropToken();
     clearCaches();
     prefetched = false;
+    rethumbTry = 0;
     previews.clear();
     state.view = "login";
     state.busy = false;

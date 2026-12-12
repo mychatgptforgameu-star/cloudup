@@ -274,6 +274,12 @@ function buildRow(item) {
     openBtn.className = "fitem-thumb-btn";
     openBtn.setAttribute("aria-label", "ดูภาพใหญ่ " + item.name);
     openBtn.append(img);
+    if (fileKind(item.mimeType) === "video") {
+      const play = document.createElement("span");
+      play.className = "fitem-play";
+      play.setAttribute("aria-hidden", "true");
+      openBtn.append(play);
+    }
     openBtn.addEventListener("click", () => openPreview(item));
     li.append(openBtn);
   } else {

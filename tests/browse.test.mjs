@@ -828,3 +828,135 @@ test("X5 mock login carries the same root a list call answers", async () => {
   assert.deepEqual(data.root, root);
   assert.equal(data.root.items.filter((item) => item.kind === "folder").length, 2);
 });
+
+// --- V: quiet re-list while a fresh video or picture thumb is missing --------
+
+function fakeSchedule() {
+  const timers = [];
+  const schedule = (fn, ms) => timers.push({ fn, ms });
+  schedule.timers = timers;
+  return schedule;
+}
+
+function scheduledBrowser(api, storage, schedule) {
+  return createBrowser({ api, storage, onChange: () => {}, schedule });
+}
+
+const video = (id, over = {}) => fileItem(id, { mimeType: "video/mp4", hasThumb: false, ...over });
+
+test("V1 a missing video thumb schedules one re-list of the same folder at 10000 ms", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    return answer({ items: [video("V")] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  assert.equal(schedule.timers.length, 1);
+  assert.equal(schedule.timers[0].ms, 10000);
+  await schedule.timers[0].fn();
+  assert.equal(api.calls.list.length, 2, "the re-list calls list again");
+  assert.equal(api.calls.list[1][1], null, "for the same (root) folder");
+});
+
+test("V2 a re-list that brings the thumb schedules nothing more", async () => {
+  let n = 0;
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    n += 1;
+    return answer({ items: [video("V", { hasThumb: n > 1 })] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  await schedule.timers[0].fn();
+  assert.equal(browser.state.items[0].hasThumb, true);
+  assert.equal(schedule.timers.length, 1, "no further schedule");
+});
+
+test("V3 a thumb that stays missing goes 10000, 20000, 40000, 80000 and stops", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    return answer({ items: [video("V")] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal(schedule.timers.length, i + 1);
+    await schedule.timers[i].fn();
+  }
+  assert.deepEqual(schedule.timers.map((t) => t.ms), [10000, 20000, 40000, 80000]);
+  assert.equal(schedule.timers.length, 4, "the last delay still schedules");
+  await schedule.timers[3].fn();
+  assert.equal(schedule.timers.length, 4, "then nothing more");
+});
+
+test("V4 navigation before the timer fires makes it a no-op", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    return answer({ items: [video("V")] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  await browser.open({ id: "F1", t: "tf", name: "sub" });
+  const before = api.calls.list.length;
+  await schedule.timers[0].fn();
+  assert.equal(api.calls.list.length, before, "the stale root timer does nothing");
+});
+
+test("V5 ready thumbs and a non-media file schedule nothing", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    return answer({ items: [
+      fileItem("I", { mimeType: "image/jpeg", hasThumb: true }),
+      fileItem("P", { mimeType: "application/pdf", hasThumb: false }),
+      fileItem("D", { kind: "folder", mimeType: FOLDER_MIME, hasThumb: false }),
+    ] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  assert.equal(schedule.timers.length, 0);
+});
+
+test("V6 a failing re-list keeps state.error and schedules nothing more", async () => {
+  const api = fakeApi();
+  let fail = false;
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    if (fail) throw new Error("offline");
+    return answer({ items: [video("V")] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  assert.equal(browser.state.error, null);
+  fail = true;
+  await schedule.timers[0].fn();
+  assert.equal(browser.state.error, null, "no error text from the quiet re-list");
+  assert.equal(schedule.timers.length, 1, "nothing more scheduled");
+  assert.equal(browser.state.items.length, 1, "the shown items stay");
+});
+
+test("V7 logout before the timer fires makes it a no-op", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder) => {
+    api.calls.list.push([token, folder]);
+    return answer({ items: [video("V")] });
+  };
+  const schedule = fakeSchedule();
+  const browser = scheduledBrowser(api, fakeStorage({ [TOKEN_KEY]: TOKEN }), schedule);
+  await browser.start();
+  browser.logout();
+  const before = api.calls.list.length;
+  await schedule.timers[0].fn();
+  assert.equal(api.calls.list.length, before);
+  assert.equal(browser.state.view, "login");
+});
