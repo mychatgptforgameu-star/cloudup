@@ -61,6 +61,25 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
+/* backdrop: the owner's two dogs and the plush bunny, pinned to the bottom */
+body[data-state]::before {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 70vh;
+  background: url("./bg-dogs.webp") center bottom / min(100%, 520px) auto no-repeat;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-header,
+.shell {
+  position: relative;
+  z-index: 1;
+}
+
 /* header band ------------------------------------------------------------ */
 .app-header {
   background: linear-gradient(135deg, #1e88e5, #26c6da);
