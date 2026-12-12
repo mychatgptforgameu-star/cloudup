@@ -49,9 +49,9 @@ const els = {
 const STATUS_TEXT = {
   pending: "รอ",
   uploading: "กำลังอัป",
-  done: "เสร็จ",
-  skipped: "ข้ามเพราะมีแล้ว",
-  failed: "ล้มเหลว",
+  done: "✓",
+  skipped: "✓",
+  failed: "ไม่สำเร็จ",
 };
 
 function setState(name) {
@@ -114,8 +114,8 @@ function renderFile(item) {
   const li = item.node;
   const status = STATUS_TEXT[item.status] || "";
   li.dataset.status = item.status;
-  li.querySelector(".file-status").textContent = status;
   const pct = item.file.size === 0 ? (item.status === "done" ? 100 : 0) : Math.round((item.loaded / item.file.size) * 100);
+  li.querySelector(".file-status").textContent = item.status === "uploading" ? `${pct}%` : status;
   li.querySelector("progress").value = Math.min(100, pct);
 }
 
@@ -132,6 +132,7 @@ function addFileEntry(file) {
   };
   const li = document.createElement("li");
   li.className = "file";
+  li.dataset.status = "pending";
   const top = document.createElement("div");
   top.className = "file-top";
   const name = document.createElement("span");
@@ -169,6 +170,7 @@ function updateTotals() {
 
 function updateControls() {
   const hasFiles = state.files.length > 0;
+  document.body.classList.toggle("has-files", hasFiles);
   els.startBtn.disabled = !hasFiles || state.paused;
   els.retryBtn.hidden = !state.files.some((f) => f.status === "failed");
 }
@@ -315,17 +317,31 @@ async function pump() {
   const failed = state.files.filter((f) => f.status === "failed").length;
   const pending = state.files.filter((f) => f.status === "pending").length;
   if (pending === 0 && failed === 0) {
-    els.statusLine.textContent = `อัปโหลดเสร็จ ${state.doneCount} ไฟล์`;
+    els.statusLine.textContent = `ส่งเสร็จ ${state.doneCount} ไฟล์`;
     setState("done");
+    try {
+      els.statusLine.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch {
+      /* unsupported: banner still shows */
+    }
   } else if (failed > 0) {
-    els.statusLine.textContent = `อัปโหลดเสร็จ ${state.doneCount} ไฟล์ ล้มเหลว ${failed} ไฟล์`;
+    els.statusLine.textContent = `ส่งเสร็จ ${state.doneCount} · ไม่สำเร็จ ${failed}`;
     setState("failed");
+    try {
+      els.statusLine.scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch {
+      /* unsupported: banner still shows */
+    }
   }
   updateControls();
 }
 
 // --- wiring --------------------------------------------------------------
 function onFilesPicked(input) {
+  if ((document.body.dataset.state === "done" || document.body.dataset.state === "failed") && !state.pumping) {
+    setState("ready");
+    els.statusLine.textContent = "";
+  }
   for (const file of Array.from(input.files || [])) addFileEntry(file);
   input.value = "";
   updateControls();

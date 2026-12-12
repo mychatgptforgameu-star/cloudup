@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0b7a68" />
+    <meta name="theme-color" content="#1E88E5" />
     <title>อัปขึ้นคลาวด์</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -15,47 +15,63 @@
   </head>
   <body data-state="boot">
     <header class="app-header">
-      <h1>อัปขึ้นคลาวด์</h1>
-      <p class="lede">ส่งรูปและไฟล์เข้า Google Drive ของเจ้าของลิงก์ ไม่ต้องล็อกอิน</p>
+      <div class="app-header-inner">
+        <svg class="logo" viewBox="0 0 108 108" aria-hidden="true" focusable="false">
+          <path fill="#fff" fill-rule="evenodd" d="M54,38C46,38 40,42 38,49C29,50 23,57 23,65C23,72 29,78 36,78H72C79,78 85,72 85,65C85,57 79,50 70,49C68,42 62,38 54,38ZM54,44L63,56H58V70H50V56H45Z" />
+        </svg>
+        <h1>อัปขึ้นคลาวด์</h1>
+        <p class="subtitle">ส่งเข้า Google Drive</p>
+      </div>
     </header>
 
-    <main>
+    <div class="shell">
       <p id="notice" class="notice" hidden>ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์รับไฟล์</p>
 
       <p id="status-line" class="status" role="status" aria-live="polite"></p>
 
       <section id="main-screen" hidden>
-        <p class="hint warn">อย่าปิดหน้าจอหรือสลับไปแอปอื่นระหว่างอัปโหลด</p>
-
-        <label class="hint" for="sender-input">ชื่อผู้ส่ง (ไม่ใส่ก็ได้)</label>
-        <input id="sender-input" type="text" maxlength="40" autocomplete="name" placeholder="เช่น ต้น" />
+        <input
+          id="sender-input"
+          type="text"
+          maxlength="40"
+          autocomplete="name"
+          placeholder="ชื่อคุณ (ไม่ใส่ก็ได้)"
+          aria-label="ชื่อผู้ส่ง"
+        />
 
         <div class="pickers">
-          <button id="pick-media" class="btn" type="button">เลือกรูป/วิดีโอ</button>
-          <button id="pick-files" class="btn" type="button">เลือกไฟล์อื่น</button>
+          <button id="pick-media" class="pick" type="button">
+            <svg class="pick-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <circle cx="9" cy="10.5" r="1.8" fill="currentColor" />
+              <path d="M4 17.5 9.5 12l4 4 2.5-2.5 4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>เลือกรูป / วิดีโอ</span>
+          </button>
+          <button id="pick-files" class="pick pick-secondary" type="button">ไฟล์อื่น</button>
         </div>
         <input id="media-input" type="file" accept="image/*,video/*" multiple hidden />
         <input id="file-input" type="file" multiple hidden />
 
-        <p id="empty" class="hint">ยังไม่ได้เลือกไฟล์</p>
+        <p id="empty" class="hint" hidden></p>
         <ul id="file-list" class="file-list"></ul>
 
         <div class="total">
           <progress id="total-bar" max="100" value="0"></progress>
           <span id="total-text">0%</span>
         </div>
+        <p class="upload-hint">อย่าปิดหน้าจอ</p>
 
         <div class="actions">
-          <button id="start-btn" class="btn primary" type="button" disabled>เริ่มอัปโหลด</button>
-          <button id="retry-btn" class="btn" type="button" hidden>ลองใหม่เฉพาะที่ล้มเหลว</button>
+          <button id="start-btn" class="btn-start" type="button" disabled>ส่งเลย</button>
+          <button id="retry-btn" class="btn-retry" type="button" hidden>ส่งใหม่เฉพาะที่ไม่สำเร็จ</button>
         </div>
       </section>
-    </main>
 
-    <footer class="app-footer">
-      <a href="./privacy.html">นโยบายความเป็นส่วนตัว</a>
-      <span>· ไฟล์ที่ส่งจะเก็บใน Drive ของเจ้าของลิงก์ และเจ้าของลิงก์มองเห็นไฟล์</span>
-    </footer>
+      <footer class="app-footer">
+        <a href="./privacy.html">ความเป็นส่วนตัว</a> · ไฟล์เข้า Drive ของเจ้าของลิงก์
+      </footer>
+    </div>
 
     <script type="module" src="./app.js"></script>
   </body>

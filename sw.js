@@ -1,5 +1,5 @@
 // sw.js — app-shell cache only. Same-origin files, never Google hosts.
-const CACHE = "cloudup-v6";
+const CACHE = "cloudup-v7";
 const SHELL = [
   "./",
   "./index.html",
