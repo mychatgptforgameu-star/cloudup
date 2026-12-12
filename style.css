@@ -89,7 +89,6 @@ body {
   align-items: center;
 }
 
-.subtitle,
 .lede {
   margin: 0;
   font-size: 0.9rem;
@@ -113,10 +112,6 @@ h1 {
   font-size: 1.35rem;
   font-weight: 700;
   line-height: 1.25;
-}
-
-.subtitle {
-  margin: 0;
 }
 
 /* misc ------------------------------------------------------------------- */
