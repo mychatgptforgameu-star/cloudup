@@ -161,23 +161,129 @@ public final class UploadEngine {
                 done(at: index, stale: !isCurrent(tagText), effects: &effects)
                 return
             }
-            // The non-success branch below is P5 (recover ladder).
-            // P5: remove the id from live, set nextTryAt = 0 and the error
-            // (`put:http_<status>` / `no_network` / `put:cancelled` / `put:other`)
-            // or fail with `file_missing`; the pump then queries the status.
             if !isCurrent(tagText) { return }
+            live.remove(parsed.id)
+            switch outcome {
+            case .fileMissing:
+                items[index].state = .failed
+                items[index].error = "file_missing"
+            case .http(let status):
+                items[index].nextTryAt = 0
+                items[index].error = "put:http_\(status)"
+            case .network:
+                items[index].nextTryAt = 0
+                items[index].error = "no_network"
+            case .cancelled:
+                items[index].nextTryAt = 0
+                items[index].error = "put:cancelled"
+            case .other:
+                items[index].nextTryAt = 0
+                items[index].error = "put:other"
+            }
 
-        case .statusResult:
-            // P5
-            break
+        case .statusResult(let id, let result):
+            guard let index = indexOf(id), items[index].state == .uploading,
+                  inFlightStatus.contains(id) else { return }
+            inFlightStatus.remove(id)
+            switch result {
+            case .complete:
+                done(at: index, stale: false, effects: &effects)
+            case .resume(let rawNext):
+                let n = max(0, rawNext)
+                if n <= items[index].lastNext {
+                    items[index].tries += 1
+                } else {
+                    items[index].tries = 0
+                }
+                items[index].lastNext = n
+                if items[index].tries >= Limits.recoverTryLimit {
+                    items[index].state = .failed
+                    items[index].error = "stalled"
+                } else if n == 0 {
+                    if !items[index].tailFile.isEmpty {
+                        effects.append(.deleteFiles(names: [items[index].tailFile]))
+                        items[index].tailFile = ""
+                    }
+                    items[index].attempt += 1
+                    items[index].offset = 0
+                    items[index].sent = 0
+                    items[index].error = ""
+                    live.insert(id)
+                    effects.append(.beginPut(
+                        tag: tag(for: items[index]),
+                        url: items[index].uploadUrl,
+                        file: items[index].localFile,
+                        offset: 0,
+                        total: items[index].size,
+                        mime: items[index].mime
+                    ))
+                } else if n >= items[index].size {
+                    restart(at: index, code: "session_lost", effects: &effects)
+                } else {
+                    inFlightTail.insert(id)
+                    items[index].sent = n
+                    items[index].error = ""
+                    effects.append(.makeTail(
+                        id: id,
+                        source: items[index].localFile,
+                        dest: "\(id).tail",
+                        from: n
+                    ))
+                }
+            case .gone:
+                restart(at: index, code: "session_lost", effects: &effects)
+            case .transient(let code):
+                items[index].tries += 1
+                if items[index].tries >= Limits.recoverTryLimit {
+                    items[index].state = .failed
+                    items[index].error = "status:\(code)"
+                } else {
+                    items[index].nextTryAt = now + min(60, statusBackoff(tries: items[index].tries))
+                }
+            case .network:
+                items[index].error = "no_network"
+                items[index].nextTryAt = now + Limits.networkRetrySeconds
+            }
 
-        case .tailResult:
-            // P5
-            break
+        case .tailResult(let id, let next, let result):
+            guard let index = indexOf(id), items[index].state == .uploading,
+                  inFlightTail.contains(id) else { return }
+            inFlightTail.remove(id)
+            switch result {
+            case .ok:
+                items[index].tailFile = "\(id).tail"
+                items[index].attempt += 1
+                items[index].offset = next
+                items[index].sent = next
+                items[index].error = ""
+                live.insert(id)
+                effects.append(.beginPut(
+                    tag: tag(for: items[index]),
+                    url: items[index].uploadUrl,
+                    file: items[index].tailFile,
+                    offset: next,
+                    total: items[index].size,
+                    mime: items[index].mime
+                ))
+            case .noSpace:
+                restart(at: index, code: "no_space", effects: &effects)
+            case .ioError:
+                restart(at: index, code: "tail_io", effects: &effects)
+            }
 
-        case .retryTapped:
-            // P5
-            break
+        case .retryTapped(let id):
+            guard let index = indexOf(id), items[index].state == .failed,
+                  !Limits.nonRetryableErrors.contains(items[index].error) else { return }
+            items[index].tries = 0
+            items[index].restarts = 0
+            items[index].lastNext = -1
+            items[index].nextTryAt = 0
+            items[index].error = ""
+            if items[index].uploadUrl.isEmpty {
+                items[index].state = .queued
+            } else {
+                items[index].state = .uploading
+            }
 
         case .removeTapped(let id):
             guard let index = indexOf(id) else { return }
@@ -339,5 +445,9 @@ public final class UploadEngine {
 
     private func backoff(tries: Int) -> Int64 {
         Int64(2) * (Int64(1) << (tries - 1))
+    }
+
+    private func statusBackoff(tries: Int) -> Int64 {
+        Int64(5) * (Int64(1) << (tries - 1))
     }
 }
