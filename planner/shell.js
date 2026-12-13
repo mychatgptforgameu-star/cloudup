@@ -420,10 +420,30 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     );
   }
 
+  // Owner's dogs greet on the plan page: Miso (left) and Sarang (right), local photo stickers.
+  function petHero() {
+    const hour = new Date().getHours();
+    const hello = hour < 5 ? "ฝันดีนะจ๊ะ" : hour < 12 ? "อรุณสวัสดิ์จ้า" : hour < 17 ? "สวัสดีตอนบ่ายจ้า" : hour < 21 ? "สวัสดีตอนเย็นจ้า" : "ราตรีสวัสดิ์จ้า";
+    const pic = Math.floor(Date.now() / 86400000) % 2 ? "pet-duo" : "pet-duo-hat";
+    return h(
+      "section",
+      { class: "ps-pets", "aria-label": "มีโซ กับ ซาราง" },
+      h("div", { class: "ps-pets-text" }, h("p", { class: "ps-pets-hello" }, hello), h("p", { class: "ps-pets-sub" }, h("span", {}, "มีโซกับซาราง"), " ", h("span", {}, "ชวนวางแผนวันนี้ 🐾"))),
+      h(
+        "div",
+        { class: "ps-pets-pic" },
+        h("img", { class: "ps-pets-img", src: `./planner/art/${pic}.webp`, alt: "มีโซ กับ ซาราง", decoding: "async" }),
+        h("span", { class: "ps-pets-tag ps-pets-tag-l" }, "มีโซ"),
+        h("span", { class: "ps-pets-tag ps-pets-tag-r" }, "ซาราง"),
+      ),
+    );
+  }
+
   function renderPlan() {
     const page = h("div", { class: "ps-plan" });
     const pill = uploadPill();
     if (pill) page.appendChild(pill);
+    page.appendChild(petHero());
     page.appendChild(h("h1", { class: "ps-heading" }, "เลือกเทมเพลตที่คุณชอบ"));
     for (const group of planGroups(features)) {
       page.appendChild(

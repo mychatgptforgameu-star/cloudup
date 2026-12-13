@@ -46,6 +46,10 @@ export const DEFAULT_STYLE = { size: "m", color: "#4a3a33", bold: false, align: 
 
 // Felt stickers: art file `planner/art/st-<name>.webp`, emoji = fallback when the file fails.
 export const STICKERS = [
+  { name: "miso", emoji: "🐶" }, // owner's dogs (photo stickers): Miso
+  { name: "sarang", emoji: "🐩" }, // Sarang
+  { name: "pets", emoji: "🐶" }, // both together
+  { name: "pets-hat", emoji: "🐶" },
   { name: "heart", emoji: "💗" },
   { name: "star", emoji: "⭐" },
   { name: "sun", emoji: "☀️" },

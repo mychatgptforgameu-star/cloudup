@@ -416,3 +416,44 @@
 .ps-root.ps-no-header .ps-page-head {
   display: none;
 }
+
+/* plan page greeting: the owner's dogs Miso + Sarang as photo stickers peeking out of a felt card */
+.ps-pets {
+  position: relative;
+  margin-top: 44px;
+  min-height: 116px;
+  padding: 16px 176px 16px 18px;
+  display: flex;
+  align-items: center;
+  background: var(--p-yellow-soft);
+  border-radius: 22px;
+  box-shadow: var(--p-shadow);
+  outline: 2px dashed rgba(255, 255, 255, 0.95);
+  outline-offset: -7px;
+}
+.ps-pets-hello { margin: 0; color: var(--p-ink); font-size: 19px; font-weight: 700; line-height: 1.3; }
+.ps-pets-sub { margin: 4px 0 0; color: var(--p-muted); font-size: 14px; line-height: 1.45; }
+.ps-pets-sub span { display: inline-block; white-space: nowrap; }
+.ps-pets-pic { position: absolute; right: 4px; bottom: 8px; width: 176px; }
+.ps-pets-img { display: block; width: 100%; height: auto; }
+.ps-pets-tag {
+  position: absolute;
+  bottom: -6px;
+  transform: translateX(-50%);
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--p-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 var(--p-line);
+}
+.ps-pets-tag-l { left: 27%; }
+.ps-pets-tag-r { left: 72%; }
+@media (max-width: 360px) {
+  .ps-pets { padding-right: 146px; }
+  .ps-pets-pic { width: 144px; }
+  .ps-pets-hello { font-size: 17px; }
+  .ps-pets-sub { font-size: 13px; }
+}

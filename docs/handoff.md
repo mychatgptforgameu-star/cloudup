@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-14 06:10 (session b46947)
+Updated: 2026-12-14 06:30 (session b46947)
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
@@ -22,6 +22,11 @@ Updated: 2026-12-14 06:10 (session b46947)
 - Files: `planner/media.js` (IndexedDB `cloudup.media`/`blobs`, memory fallback), `planner/features/diary.js` (model+feature), `diary-list.js` + `diary.css` (list; sticker thumb fallback in card()), `diary-editor.js/.css` (page, TOOLS ~:143, ICON_PATHS ~:105), `diary-tools.js/.css` (photos, stickers, emoji, voice, draw). Shell: `planner/shell.js` backupMediaRefs/MAX_BACKUP_BYTES 200 MB, ctx.media + ctx.setChrome; backup JSON carries `media`.
 - Checks: `npm.cmd test` 342/342; headless `C:\Users\U\kimi-work\cloudup-live\planner\shots.mjs` (diary route, all 9 tools incl. photo filechooser + fake mic), `persist.mjs` (photo survives reload), `backup.mjs` (backup -> clear -> restore keeps photo). Endomid: toolbar 9 icons at 390/320 px, list/editor/panels clean, new art transparent + felt.
 - Not done: real-phone test (mic/camera permissions, iOS Safari IndexedDB). Minor: tool sheets have no Escape close (ยกเลิก button only).
+
+## ACTIVE: owner's dogs in the app (owner 12-14: photos of มีโซ (left, Maltese) + ซาราง (right, bichon), "ทำสวยๆ ให้เข้ากับ ui เนียนๆ")
+- Photos kept local only (never Higgsfield): `D:\work\_data\cloudup-art\photos\pets-{hats,plain}.png`; cut script `D:\work\_data\cloudup-art\tools\pets.py` (rembg, die-cut white border, drop_yellow + largest_only fixes) -> `pets\`. Endomid checked r1 (sarang-hat sliver fixed in r2, unverified).
+- UNCOMMITTED: art `planner/art/pet-duo{,-hat}.webp`, `st-{miso,sarang}{,-hat}.webp`; `planner/shell.js` petHero() before renderPlan (greeting card, alternates duo/duo-hat daily, name tags); `planner/shell.css` `.ps-pets*` at end; `planner/features/diary-const.js` STICKERS +4 dog stickers first; `sw.js` cloudup-v25. Tests 342/342.
+- Then: headless shots (plan 390/320, diary sticker sheet) -> Endomid -> commit/push -> live check -> Thai report.
 
 ## Next steps
 1. Wait for the owner's real-phone feedback on the planner; Fable art score once the gateway serves Fable again (minor: notes pin badge near card edge).
