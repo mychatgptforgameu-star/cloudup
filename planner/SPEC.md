@@ -53,3 +53,11 @@ Rendering: the shell draws the page header (back arrow, icon, title); the featur
 
 ## Art (Main makes with Higgsfield)
 `planner/art/<id>.webp` (8 icons, transparent, ~256 px), `planner/art/tab-<calendar|plan|notes|menu>.webp`, `planner/art/up-<media|files|browse>.webp`, `planner/art/meadow.webp` (bottom backdrop), `planner/art/empty.webp` (empty state). Code must work when any art file is missing (emoji fallback via `onerror`).
+
+## Shell API — `planner/shell.js` (piece "shell"; used by app.js, piece "integrate")
+- `parseRoute(hash)` -> `{ name, id }`: "" / "#" / "#/plan" / unknown -> `{name:"plan"}`; "#/f/<id>" known id of group plan|note -> `{name:"feature", id}` (unknown id -> plan); "#/calendar"; "#/notes"; "#/menu"; "#/upload"; "#files" -> `{name:"files"}`.
+- `createPlanner({ root, tabbar, store, features, hooks })` -> `{ render(route), hide(), setActive(route) }`. `root` = `#planner-screen` (shell owns its children), `tabbar` = `#tabbar` (shell fills it once). `render(route)` handles plan/feature/calendar/notes/menu, shows root; `hide()` unmounts the feature and hides root; `setActive(route)` marks the tab (plan+feature -> แพลน, calendar -> ปฏิทิน, notes -> โน้ตด่วน, menu -> เมนู, upload/files -> none).
+- `hooks` (from app.js): `openUpload()` (go to #/upload), `openFiles()` (go to #files), `pickMedia()` / `pickFiles()` (click the hidden file inputs; must run inside the same click handler), `queueFiles(files)` (add File objects to the upload list), `uploadSummary()` -> `{ total, done, active }`.
+- DOM ids added by integrate: `<main id="planner-screen" class="ps-root" hidden>` inside `.shell` after `#status-line`; `<nav id="tabbar" class="ps-tabbar" aria-label="เมนูหลัก">` as the last element before the script. CSS order in `<head>`: style.css, planner/base.css, planner/shell.css, then the 8 `planner/features/<id>.css`.
+- `document.body.dataset.route` = route name (set by app.js) drives the backdrop: upload -> dogs photo `bg-dogs.webp`; files -> none; others -> `planner/art/meadow.webp`.
+- Layers: tab bar z 40 (fixed bottom, height 68 px + safe area), upload `.actions` sticky above it, `#preview` 50, sheet 60, toast 70.
