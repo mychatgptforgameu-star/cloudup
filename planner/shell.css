@@ -120,8 +120,8 @@
 }
 .ps-page-icon {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 48px;
+  height: 48px;
   object-fit: contain;
 }
 .ps-page-icon.p-emoji {
@@ -175,13 +175,13 @@
 .ps-tab-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 30px;
+  width: 44px;
+  height: 34px;
   border-radius: 999px;
 }
 .ps-tab-art {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
 }
 .ps-tab-art.p-emoji {
@@ -239,8 +239,8 @@
 }
 .ps-quick-icon {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
 }
 .ps-quick-icon.p-emoji,
@@ -382,6 +382,9 @@
 }
 .ps-menu-emoji {
   flex: none;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
   font-size: 22px;
   line-height: 1;
 }

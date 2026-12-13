@@ -1,5 +1,5 @@
 // sw.js — app-shell cache only. Same-origin files, never Google hosts.
-const CACHE = "cloudup-v22";
+const CACHE = "cloudup-v23";
 const SHELL = [
   "./",
   "./index.html",
@@ -57,6 +57,10 @@ const SHELL = [
   "./planner/art/up-browse.webp",
   "./planner/art/empty.webp",
   "./planner/art/meadow.webp",
+  "./planner/art/menu-backup.webp",
+  "./planner/art/menu-cloud.webp",
+  "./planner/art/menu-restore.webp",
+  "./planner/art/menu-clear.webp",
 ];
 
 self.addEventListener("install", (event) => {

@@ -501,11 +501,12 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     toast("เพิ่มไฟล์สำรองแล้ว กด ส่งเลย ได้เลย");
   }
 
-  function menuRow(emoji, label, sub, onclick, danger) {
+  function menuRow(icon, label, sub, onclick, danger) {
+    const [artName, emoji] = icon;
     const row = h(
       "button",
       { type: "button", class: `ps-menu-row${danger ? " ps-danger-row" : ""}`, onclick },
-      h("span", { class: "ps-menu-emoji", "aria-hidden": "true" }, emoji),
+      art(artName, emoji, "ps-menu-emoji"),
       h("span", { class: "p-grow ps-menu-text" }, h("span", { class: "ps-menu-label" }, label), h("span", { class: "p-sub" }, sub)),
       h("span", { class: "ps-menu-arrow", "aria-hidden": "true" }, "›"),
     );
@@ -517,12 +518,12 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
       "div",
       { class: "ps-menu" },
       h("h1", { class: "p-title ps-menu-title" }, "เมนู"),
-      menuRow("📥", "สำรองข้อมูลแพลนเนอร์", "ดาวน์โหลดเป็นไฟล์ .json", downloadBackup),
-      menuRow("☁️", "สำรองขึ้นอากาศ", "ส่งไฟล์สำรองเข้า Google Drive", uploadBackup),
-      menuRow("📂", "กู้คืนจากไฟล์", "เลือกไฟล์ .json สำรอง", restoreBackup),
-      menuRow("⬆️", "อัปไฟล์ขึ้นอากาศ", "ส่งรูปและไฟล์เข้า Google Drive", () => call("openUpload")),
-      menuRow("🗂️", "ดูไฟล์บนอากาศ", "รายการไฟล์ที่ส่งไปแล้ว", () => call("openFiles")),
-      menuRow("🗑️", "ล้างข้อมูลแพลนเนอร์", "ลบทุกอย่างในเครื่องนี้", async () => {
+      menuRow(["menu-backup", "📥"], "สำรองข้อมูลแพลนเนอร์", "ดาวน์โหลดเป็นไฟล์ .json", downloadBackup),
+      menuRow(["menu-cloud", "☁️"], "สำรองขึ้นอากาศ", "ส่งไฟล์สำรองเข้า Google Drive", uploadBackup),
+      menuRow(["menu-restore", "📂"], "กู้คืนจากไฟล์", "เลือกไฟล์ .json สำรอง", restoreBackup),
+      menuRow(["up-files", "⬆️"], "อัปไฟล์ขึ้นอากาศ", "ส่งรูปและไฟล์เข้า Google Drive", () => call("openUpload")),
+      menuRow(["up-browse", "🗂️"], "ดูไฟล์บนอากาศ", "รายการไฟล์ที่ส่งไปแล้ว", () => call("openFiles")),
+      menuRow(["menu-clear", "🗑️"], "ล้างข้อมูลแพลนเนอร์", "ลบทุกอย่างในเครื่องนี้", async () => {
         if (!(await confirm("ลบข้อมูลแพลนเนอร์ทั้งหมดในเครื่องนี้?"))) return;
         if (!(await confirm("แน่ใจนะ? ถ้าไม่มีไฟล์สำรองจะกู้คืนไม่ได้"))) return;
         store.clearAll();
@@ -559,7 +560,7 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
                   call("pickMedia");
                 },
               },
-              h("span", { class: "ps-quick-emoji", "aria-hidden": "true" }, "📷"),
+              art("up-media", "📷", "ps-quick-icon"),
               h("span", "p-grow", action.label),
             );
           }
