@@ -87,5 +87,5 @@ test("every feature honours the contract", () => {
     assert.equal(typeof f.mount, "function");
     if (f.quick) for (const q of f.quick) assert.equal(typeof q.run, "function");
   }
-  assert.equal(ids.size, 8);
+  assert.equal(ids.size, 9);
 });

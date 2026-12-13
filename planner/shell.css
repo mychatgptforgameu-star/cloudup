@@ -411,3 +411,8 @@
   margin: 8px 4px 0;
   text-align: center;
 }
+
+/* editor pages (diary) hide the shell page header */
+.ps-root.ps-no-header .ps-page-head {
+  display: none;
+}

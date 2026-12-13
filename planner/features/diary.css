@@ -1,0 +1,182 @@
+/* planner/features/diary.css — diary list screen, scoped under .pf-diary (card bgs dy-bg-* come from diary-editor.css) */
+.pf-diary {
+  padding-bottom: 90px;
+  overflow-wrap: anywhere;
+}
+.pf-diary-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.pf-diary-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pf-diary-new {
+  flex: none;
+  min-height: 44px;
+  min-width: 84px;
+  font-size: 16px;
+}
+.pf-diary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.pf-diary-chips[hidden] {
+  display: none;
+}
+.pf-diary-chip {
+  min-height: 40px;
+  padding: 8px 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.pf-diary-list {
+  display: grid;
+  gap: 10px;
+}
+.pf-diary-month {
+  display: grid;
+  gap: 10px;
+}
+.pf-diary-month-title {
+  margin: 8px 2px 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--p-muted);
+}
+/* Card: white wash over the entry's dy-bg-* tint so the text stays readable. */
+.pf-diary .dy-card {
+  appearance: none;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  background-color: #fffdf8;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.62));
+  color: var(--p-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pf-diary .dy-card:active {
+  transform: translateY(1px);
+}
+.pf-diary-date {
+  display: grid;
+  justify-items: center;
+  min-width: 40px;
+}
+.pf-diary-day {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--p-ink);
+  font-variant-numeric: tabular-nums;
+}
+.pf-diary-dow {
+  font-size: 12px;
+  color: var(--p-muted);
+}
+.pf-diary-mid {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.pf-diary-title {
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--p-ink);
+  overflow-wrap: anywhere;
+}
+.pf-diary-title.p-sub {
+  font-weight: 600;
+}
+.pf-diary-prev {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--p-muted);
+}
+.pf-diary-thumb {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--p-line);
+  background: var(--p-bg);
+}
+.pf-diary-thumb[hidden] {
+  display: none;
+}
+.pf-diary-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pf-diary-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pf-diary-tag {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+.pf-diary-badges {
+  display: flex;
+  gap: 8px;
+}
+.pf-diary-badge {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pf-diary-mood {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  font-size: 26px;
+}
+.pf-diary-mood-art {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+.pf-diary-empty p {
+  margin: 0;
+}
+.pf-diary-none {
+  margin: 18px 2px;
+  text-align: center;
+}
+.pf-diary-editor:empty {
+  display: none;
+}
+@media (max-width: 339px) {
+  .pf-diary-day {
+    font-size: 24px;
+  }
+  .pf-diary-mood {
+    width: 32px;
+    height: 32px;
+    font-size: 22px;
+  }
+  .pf-diary-mood-art {
+    width: 32px;
+    height: 32px;
+  }
+}

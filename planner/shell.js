@@ -2,6 +2,7 @@
 import { h, clear } from "./dom.js";
 import { todayIso, parseMoney, clamp, TH_DAYS_SHORT } from "./util.js";
 import { FEATURES, featureById } from "./registry.js";
+import { createMediaStore } from "./media.js";
 
 const UPLOAD_CARDS = [
   { kind: "upload", id: "media", title: "อัปรูป/วิดีโอ", emoji: "📷", art: "up-media" },
@@ -54,6 +55,20 @@ export function quickActions(features = FEATURES) {
 export function backupFileName(iso) {
   return `cloudup-planner-${String(iso)}.json`;
 }
+
+// Media-store ids referenced by planner data (diary photos, drawings, voice); stickers are art, not blobs.
+export function backupMediaRefs(sections) {
+  const entries = sections && sections.diary && Array.isArray(sections.diary.entries) ? sections.diary.entries : [];
+  const refs = new Set();
+  for (const entry of entries) {
+    for (const item of (entry && Array.isArray(entry.media) ? entry.media : [])) {
+      if (item && item.kind !== "sticker" && typeof item.ref === "string") refs.add(item.ref);
+    }
+  }
+  return [...refs];
+}
+
+export const MAX_BACKUP_BYTES = 200 * 1024 * 1024;
 
 const BLANK_TYPES = new Set(["number", "money"]);
 
@@ -108,6 +123,7 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
   };
 
   let unmountFeature = null;
+  const media = createMediaStore();
   let subscriptions = [];
   let pillTimer = null;
   let openSheet = null;
@@ -118,7 +134,13 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     subscriptions.push(fn);
   }
 
+  function setChrome(opts = {}) {
+    root.classList.toggle("ps-no-header", opts.header === false);
+    if (tabbar) tabbar.hidden = opts.tabbar === false;
+  }
+
   function unmount() {
+    setChrome({});
     if (pillTimer) {
       clearInterval(pillTimer);
       pillTimer = null;
@@ -368,6 +390,8 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
       collectDay,
       art,
       features,
+      media,
+      setChrome,
     };
     unmountFeature = feature.mount(body, ctx) || null;
     return body;
@@ -461,9 +485,15 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     return h("div", { class: "ps-feature" }, pageHeader(feature, false), mountFeature(feature));
   }
 
-  function downloadBackup() {
+  async function backupJson() {
+    const data = store.exportAll();
+    data.media = await media.exportMany(backupMediaRefs(data.sections));
+    return JSON.stringify(data, null, 2);
+  }
+
+  async function downloadBackup() {
     const name = backupFileName(todayIso());
-    const json = JSON.stringify(store.exportAll(), null, 2);
+    const json = await backupJson();
     const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
     const link = h("a", { href: url, download: name, hidden: true });
     document.body.appendChild(link);
@@ -479,10 +509,13 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
       input.remove();
       if (!file) return;
       try {
-        if (file.size > 20 * 1024 * 1024) throw new Error("too-big");
+        if (file.size > MAX_BACKUP_BYTES) throw new Error("too-big");
         const parsed = JSON.parse(await file.text());
         if (!(await confirm("แทนที่ข้อมูลแพลนเนอร์ทั้งหมดด้วยไฟล์นี้?"))) return;
         store.importAll(parsed);
+        if (parsed.media && typeof parsed.media === "object" && !Array.isArray(parsed.media)) {
+          await media.importMany(parsed.media);
+        }
         toast("กู้คืนแล้ว");
       } catch {
         toast("ไฟล์นี้ไม่ใช่ไฟล์สำรองของแอพ");
@@ -492,9 +525,9 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     input.click();
   }
 
-  function uploadBackup() {
+  async function uploadBackup() {
     const name = backupFileName(todayIso());
-    const json = JSON.stringify(store.exportAll(), null, 2);
+    const json = await backupJson();
     const file = new File([json], name, { type: "application/json" });
     call("queueFiles", [file]);
     call("openUpload");
@@ -527,6 +560,7 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
         if (!(await confirm("ลบข้อมูลแพลนเนอร์ทั้งหมดในเครื่องนี้?"))) return;
         if (!(await confirm("แน่ใจนะ? ถ้าไม่มีไฟล์สำรองจะกู้คืนไม่ได้"))) return;
         store.clearAll();
+        await media.clear();
         toast("ล้างแล้ว");
       }, true),
       h("p", { class: "p-sub ps-menu-foot" }, "ข้อมูลแพลนเนอร์เก็บในเครื่องนี้เท่านั้น สำรองไว้กันหาย"),
@@ -589,6 +623,8 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
                       collectDay,
                       art,
                       features,
+                      media,
+                      setChrome,
                     };
                     entry.run(ctx);
                   });

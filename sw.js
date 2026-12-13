@@ -1,5 +1,5 @@
 // sw.js — app-shell cache only. Same-origin files, never Google hosts.
-const CACHE = "cloudup-v23";
+const CACHE = "cloudup-v24";
 const SHELL = [
   "./",
   "./index.html",
@@ -41,6 +41,15 @@ const SHELL = [
   "./planner/art/reading.webp",
   "./planner/features/savings.js",
   "./planner/features/savings.css",
+  "./planner/media.js",
+  "./planner/features/diary-const.js",
+  "./planner/features/diary.js",
+  "./planner/features/diary.css",
+  "./planner/features/diary-list.js",
+  "./planner/features/diary-editor.js",
+  "./planner/features/diary-editor.css",
+  "./planner/features/diary-tools.js",
+  "./planner/features/diary-tools.css",
   "./planner/art/savings.webp",
   "./planner/features/notes.js",
   "./planner/features/notes.css",
@@ -61,6 +70,24 @@ const SHELL = [
   "./planner/art/menu-cloud.webp",
   "./planner/art/menu-restore.webp",
   "./planner/art/menu-clear.webp",
+  "./planner/art/diary.webp",
+  "./planner/art/mood-happy.webp",
+  "./planner/art/mood-good.webp",
+  "./planner/art/mood-meh.webp",
+  "./planner/art/mood-sad.webp",
+  "./planner/art/mood-angry.webp",
+  "./planner/art/st-heart.webp",
+  "./planner/art/st-star.webp",
+  "./planner/art/st-sun.webp",
+  "./planner/art/st-rain.webp",
+  "./planner/art/st-flower.webp",
+  "./planner/art/st-coffee.webp",
+  "./planner/art/st-cake.webp",
+  "./planner/art/st-cat.webp",
+  "./planner/art/st-dog.webp",
+  "./planner/art/st-gift.webp",
+  "./planner/art/st-music.webp",
+  "./planner/art/st-rainbow.webp",
 ];
 
 self.addEventListener("install", (event) => {

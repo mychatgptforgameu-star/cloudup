@@ -1,0 +1,285 @@
+/* planner/features/diary-tools.css — tool overlays of the diary editor (all classes .dt-) */
+.dt-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.dt-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(74, 58, 51, 0.35);
+}
+.dt-panel {
+  background: var(--p-card);
+  border-radius: 22px 22px 0 0;
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+  color: var(--p-text);
+  box-shadow: 0 -4px 0 rgba(74, 58, 51, 0.08);
+  overflow-wrap: anywhere;
+}
+.dt-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.dt-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--p-ink);
+}
+.dt-cancel {
+  flex: none;
+  min-height: 44px;
+  padding: 8px 14px;
+}
+.dt-body {
+  display: grid;
+  gap: 12px;
+}
+
+/* pickers */
+.dt-grid {
+  display: grid;
+  gap: 8px;
+}
+.dt-stickers {
+  grid-template-columns: repeat(4, 1fr);
+}
+.dt-emojis {
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+.dt-cell {
+  appearance: none;
+  border: 0;
+  background: var(--p-bg);
+  border-radius: 14px;
+  padding: 6px;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--p-text);
+  font: inherit;
+}
+.dt-sticker-cell {
+  min-height: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+}
+.dt-sticker {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+.dt-emoji-cell {
+  font-size: 26px;
+  line-height: 1;
+  min-height: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 10px;
+}
+.dt-cell:active {
+  background: var(--p-green-soft);
+}
+
+/* voice */
+.dt-voice {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.dt-mic {
+  appearance: none;
+  border: 0;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  font-size: 30px;
+  background: var(--p-green-soft);
+  color: var(--p-ink);
+  cursor: pointer;
+  box-shadow: var(--p-shadow);
+}
+.dt-mic.on {
+  background: var(--p-red);
+  color: #fff;
+}
+.dt-timer {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--p-ink);
+  font-variant-numeric: tabular-nums;
+}
+.dt-hint {
+  margin: 0;
+  text-align: center;
+}
+.dt-preview {
+  width: 100%;
+  max-width: 480px;
+}
+.dt-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.dt-actions .p-btn {
+  min-height: 44px;
+}
+
+/* drawing */
+.dt-canvas-wrap {
+  display: grid;
+  justify-items: center;
+}
+.dt-canvas {
+  display: block;
+  max-width: 100%;
+  border: 2px solid var(--p-line);
+  border-radius: 14px;
+  background: #fff;
+  touch-action: none;
+  cursor: crosshair;
+}
+.dt-draw-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dt-dot {
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 2px var(--p-line);
+  cursor: pointer;
+}
+.dt-dot[aria-pressed="true"] {
+  box-shadow: 0 0 0 3px var(--p-green-dark);
+}
+.dt-size {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 2px solid var(--p-line);
+  background: #fff;
+  cursor: pointer;
+}
+.dt-size i {
+  display: block;
+  border-radius: 50%;
+  background: var(--p-ink);
+}
+.dt-size[aria-pressed="true"] {
+  border-color: var(--p-green-dark);
+  background: var(--p-green-soft);
+}
+.dt-eraser {
+  min-height: 44px;
+}
+.dt-eraser[aria-pressed="true"] {
+  background: var(--p-pink-soft);
+  color: var(--p-red);
+}
+
+/* rendered media */
+.dt-media {
+  position: relative;
+}
+.dt-media-img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  border-radius: 14px;
+  cursor: zoom-in;
+}
+.dt-media-note {
+  display: block;
+  padding: 10px;
+  text-align: center;
+}
+.dt-sticker-big {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+}
+.dt-remove {
+  appearance: none;
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--p-red);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+.dt-audio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--p-blue-soft);
+  border-radius: 999px;
+  padding: 6px 12px 6px 6px;
+}
+.dt-audio-play {
+  appearance: none;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--p-green);
+  color: #fff;
+  font-size: 17px;
+  cursor: pointer;
+}
+.dt-audio-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--p-text);
+  font-size: 14px;
+}
+.dt-audio-row audio {
+  display: none;
+}
+
+/* full-screen viewer */
+.dt-viewer {
+  justify-content: center;
+  align-items: center;
+  background: rgba(30, 22, 18, 0.88);
+}
+.dt-viewer-img {
+  max-width: 96vw;
+  max-height: 90vh;
+  border-radius: 12px;
+  cursor: zoom-out;
+}
