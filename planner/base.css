@@ -1,0 +1,135 @@
+/* planner/base.css — felt-craft theme tokens + shared planner components. Light only (cream paper look). */
+:root {
+  --p-bg: #fff3e2;
+  --p-card: #ffffff;
+  --p-ink: #7a3b2e;      /* titles, brown */
+  --p-text: #4a3a33;
+  --p-muted: #9a8478;
+  --p-line: #f0dcc6;
+  --p-green: #8dbf4e;
+  --p-green-dark: #5f8f2c;
+  --p-green-soft: #e4f2cf;
+  --p-pink: #f4a7b0;
+  --p-pink-soft: #fde4e7;
+  --p-yellow: #ffd97a;
+  --p-yellow-soft: #fff1c9;
+  --p-blue: #9cc9e8;
+  --p-blue-soft: #e1f0fa;
+  --p-red: #d9534f;
+  --p-radius: 18px;
+  --p-shadow: 0 3px 0 #f0dcc6;
+}
+
+.p-card {
+  background: var(--p-card);
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  padding: 14px 16px;
+}
+.p-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.p-grow { flex: 1 1 auto; min-width: 0; }
+.p-stack { display: grid; gap: 10px; }
+.p-title {
+  margin: 0;
+  color: var(--p-ink);
+  font-weight: 700;
+  font-size: 17px;
+}
+.p-sub { color: var(--p-muted); font-size: 13px; }
+.p-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 9px 16px;
+  min-height: 40px;
+  font: inherit;
+  font-weight: 600;
+  background: var(--p-yellow-soft);
+  color: var(--p-ink);
+  cursor: pointer;
+}
+.p-btn.primary { background: var(--p-green); color: #fff; }
+.p-btn.danger { background: var(--p-pink-soft); color: var(--p-red); }
+.p-btn.ghost { background: transparent; }
+.p-btn.small { min-height: 32px; padding: 5px 12px; font-size: 14px; }
+.p-btn:disabled { opacity: 0.5; cursor: default; }
+.p-icon-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  font-size: 20px;
+  color: var(--p-ink);
+  cursor: pointer;
+}
+.p-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 13px;
+  background: var(--p-blue-soft);
+  color: var(--p-text);
+  border: 0;
+  font-family: inherit;
+}
+.p-chip.on { background: var(--p-green); color: #fff; }
+/* round tick box: <button class="p-check" aria-pressed="true|false"> */
+.p-check {
+  appearance: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--p-green);
+  background: #fff;
+  cursor: pointer;
+  position: relative;
+}
+.p-check[aria-pressed="true"] { background: var(--p-green); }
+.p-check[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 3px;
+  width: 6px;
+  height: 11px;
+  border: solid #fff;
+  border-width: 0 3px 3px 0;
+  transform: rotate(45deg);
+}
+.p-done { text-decoration: line-through; color: var(--p-muted); }
+/* <div class="p-progress"><i style="width:40%"></i></div> */
+.p-progress {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--p-line);
+  overflow: hidden;
+}
+.p-progress > i { display: block; height: 100%; background: var(--p-green); border-radius: 999px; }
+.p-empty {
+  text-align: center;
+  color: var(--p-muted);
+  padding: 28px 12px;
+}
+.p-empty img { width: 96px; height: 96px; object-fit: contain; display: block; margin: 0 auto 8px; }
+.p-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.p-input {
+  width: 100%;
+  min-height: 44px;
+  border: 2px solid var(--p-line);
+  border-radius: 12px;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--p-text);
+  background: #fff;
+}
+.p-input:focus { outline: none; border-color: var(--p-green); }
+.p-money { font-variant-numeric: tabular-nums; }
