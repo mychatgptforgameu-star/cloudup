@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-14 03:00 (session b46947)
+Updated: 2026-12-14 03:40 (session b46947)
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
@@ -14,10 +14,10 @@ Updated: 2026-12-14 03:00 (session b46947)
 - Main fixes: `shell.js:322` appendChild (quick sheet crash), quick sheet no stray submit, backup toast names "ส่งเลย", upload grid 3 cols `.ps-grid-upload`, `--p-muted #85695b`, matrix text wrap, savings cells `shortAmount()` ("1k") in `planner/features/savings.js`, `.ps-root` padding-bottom 150px.
 - Art: 17 Higgsfield gpt_image_2_6 felt images, raw `D:\work\_data\cloudup-art\raw\`, cut `tools/cut.py` (rembg) / `tools/meadow.py` (multiply bake, no rembg) -> `planner/art/*.webp` (~290 KB).
 - Checks: `npm.cmd test` 273/273; headless `C:\Users\U\kimi-work\cloudup-live\planner\shots.mjs <base> <outDir>` (seeded data, 11 routes, quick sheet, add+reload persistence, empty states); s4 clean (no overflow, no 404). Local server: `python -I -m http.server 51111 --bind 127.0.0.1` in repo.
-- State at 03:00: NOT committed yet; Endomid x3 + fable-art-director (`...\planner\AD-s4.md`) checking s4.
+- DONE 03:40: commit a5b35a1 pushed, live sw v22, live headless run (`shots.mjs <live> live1`) all routes OK, add+reload persists, art 200. Endomid s4/s5 clean (tab bar overlap only in full-page captures). Fable art score failed: gateway 500 "native fable: configured Console key" (not retried; no substitute).
 
 ## Next steps
-1. Apply AD/Endomid fixes, commit ([Kimi] tag), push, wait live sw v22, run shots.mjs against live, WORKLOG, md_index, tell owner.
+1. Wait for the owner's real-phone feedback on the planner; Fable art score once the gateway serves Fable again (minor: notes pin badge near card edge).
 2. Owner open items: Apple approval -> TestFlight; native app parity (title/backdrop/planner); test files in owner's Drive `อัปจากมือถือ/2026-12-12/` (ทดสอบระบบ, apptest*) — never delete without asking.
 
 ## Key decisions (Main, owner delegated)
