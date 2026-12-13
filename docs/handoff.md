@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-12 23:20
+Updated: 2026-12-13 21:58
 
 ## Status
 - Two clients, one server. Server: Apps Script `receiver/Code.js` (deployment AKfycbwdekH3...vML2HsGX, exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts` buildConfigField): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>`. Upload needs no login; viewing needs the password. Redeploy: PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>` (bash cwd case breaks clasp).
@@ -31,6 +31,8 @@ Updated: 2026-12-12 23:20
    After Apple enrollment approved (P14 For Main): register bundle id th.cloudup.app, app record, API key (Admin), 4 secrets ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_P8_BASE64/APPLE_TEAM_ID; first TestFlight upload = off-machine, owner OK first. Then device plan M1-M8 (DESIGN.md §12) + Fable look at real screenshots. Open owner question: notification permission asked at first pick (current) or never.
 
 7. DONE 12-12 23:15 files screen: view password changed by owner order (6 digits; file `C:\Users\U\.backup\cloudup\view-password.txt`, old backups `*.bak-20261212-2225`; made by `C:\Users\U\kimi-work\cloudup-live\setpass.mjs`, since make-secret.mjs refuses <8 chars). Thumbs s320 shown 64px + tap -> s1200 overlay (cap 1.5 MB) commit 7ece596; speed: login returns root list, server cache root_id + th320_<id> 6 h, client list/thumb cache `cloudup.lists`/`cloudup.thumbs` + prefetch newest day, commit 6f4161e. Receiver deployment @6, sw v11, tests page 106 + receiver 94. Live timing script `C:\Users\U\kimi-work\cloudup-live\timing.mjs`: login+root ~2 s (was 5.8), new folder ~1.3 s, preview ~3 s. Overlay tap not tested on a real phone.
+
+8. DONE 12-13 web edits by owner order (sw v19, tests 113/0, live checked headless): title "อัพข้อมูลขึ้นอากาศ" (index.html, manifest, privacy); sender field removed (uploads go to <date>/ไม่ระบุชื่อ, `receiver/Code.js:35`); footer + "ส่งเข้า Google Drive" subtitle removed; video thumbs: quiet re-list 10/20/40/80 s (`browse.js` RETHUMB_DELAYS) + play badge `.fitem-play` [Kimi] 15d7ca8; backdrop = owner's dogs + bunny `bg-dogs.webp` (local rembg BiRefNet, venv `D:\work\_data\rembg`), `style.css` body[data-state]::before 42vh contain. Short link https://is.gd/upakat (permanent). Uploads land in owner's Drive, mirrored at `G:\My Drive\อัปจากมือถือ`. Android/iOS apps still have old title, sender field, no backdrop (owner not asked yet).
 
 ## Open problems
 - Anyone with the app/link can upload into the owner's Drive (no key); 5 GB per file cap.
