@@ -14,7 +14,7 @@ Updated: 2026-12-14 03:35 (session b46947)
 - Main fixes: `shell.js:322` appendChild (quick sheet crash), quick sheet no stray submit, backup toast names "ส่งเลย", upload grid 3 cols `.ps-grid-upload`, `--p-muted #85695b`, matrix text wrap, savings cells `shortAmount()` ("1k") in `planner/features/savings.js`, `.ps-root` padding-bottom 150px.
 - Art: 17 Higgsfield gpt_image_2_6 felt images, raw `D:\work\_data\cloudup-art\raw\`, cut `tools/cut.py` (rembg) / `tools/meadow.py` (multiply bake, no rembg) -> `planner/art/*.webp` (~290 KB).
 - Checks: `npm.cmd test` 273/273; headless `C:\Users\U\kimi-work\cloudup-live\planner\shots.mjs <base> <outDir>` (seeded data, 11 routes, quick sheet, add+reload persistence, empty states); s4 clean (no overflow, no 404). Local server: `python -I -m http.server 51111 --bind 127.0.0.1` in repo.
-- Art pass 12-14 (commit 66cf3ba, sw v23, live OK): Main scored 6.5 -> felt menu icons `planner/art/menu-{backup,cloud,restore,clear}.webp`, felt quick upload row, larger icons (`planner/shell.css` .ps-page-icon 48, .ps-tab-art 34, .ps-quick-icon 40, .ps-menu-emoji 44).
+- Art pass 12-14 (commit 66cf3ba, sw v23, live OK): Main scored 7/10 (Fable blocked) -> felt menu icons `planner/art/menu-{backup,cloud,restore,clear}.webp`, felt quick upload row, larger icons (`planner/shell.css` .ps-page-icon 48, .ps-tab-art 34, .ps-quick-icon 40, .ps-menu-emoji 44).
 - DONE: commit a5b35a1 pushed, live sw v22, live headless run (`shots.mjs <live> live1`) all routes OK, add+reload persists, art 200. Endomid s4/s5 clean (tab bar overlap only in full-page captures). Fable art score failed: gateway 500 "native fable: configured Console key" (not retried; no substitute).
 
 ## Next steps
