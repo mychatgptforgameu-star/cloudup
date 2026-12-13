@@ -10,6 +10,9 @@ import { uploadFile } from "./uploader.js";
 import { startUpload, login, listFolder, fetchThumbs, getLink } from "./server.js";
 import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } from "./resume.js";
 import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
+import { createStore } from "./planner/store.js";
+import { FEATURES } from "./planner/registry.js";
+import { createPlanner, parseRoute } from "./planner/shell.js";
 
 const DONE_KEY = "cloudup.done";
 const SENDER_KEY = "cloudup.sender";
@@ -212,6 +215,36 @@ let filesStarted = false;
 let uiReady = false;
 let lastItems = null;
 
+// Planner shell: renders on its own routes; works before boot and while the
+// upload server is not configured (planner data stays on the phone).
+const plannerStore = createStore(storage);
+const planner = createPlanner({
+  root: $("planner-screen"),
+  tabbar: $("tabbar"),
+  store: plannerStore,
+  features: FEATURES,
+  hooks: {
+    openUpload: () => {
+      location.hash = "#/upload";
+    },
+    openFiles: () => {
+      location.hash = "#files";
+    },
+    pickMedia: () => {
+      if (els.mediaInput) els.mediaInput.click();
+    },
+    pickFiles: () => {
+      if (els.fileInput) els.fileInput.click();
+    },
+    queueFiles: (files) => addPicked(files),
+    uploadSummary: () => ({
+      total: state.files.length,
+      done: state.files.filter((f) => f.status === "done" || f.status === "skipped").length,
+      active: state.active,
+    }),
+  },
+});
+
 function googleUrl(value) {
   if (typeof value !== "string") return "";
   try {
@@ -376,9 +409,25 @@ function showMain() {
 }
 
 function applyRoute() {
-  if (!uiReady) return;
-  if (location.hash === "#files") showFiles();
-  else showMain();
+  const route = parseRoute(location.hash);
+  document.body.dataset.route = route.name;
+  planner.setActive(route);
+  document.body.classList.toggle("on-upload", route.name === "upload" || (route.name === "files" && !uiReady));
+  if (route.name === "files") {
+    planner.hide();
+    if (uiReady) showFiles();
+    else showMain();
+    return;
+  }
+  if (route.name === "upload") {
+    planner.hide();
+    showMain();
+    return;
+  }
+  els.mainScreen.hidden = true;
+  els.filesScreen.hidden = true;
+  if (els.preview && !els.preview.hidden) closePreview();
+  planner.render(route);
 }
 
 // --- rendering shell -----------------------------------------------------
@@ -640,14 +689,18 @@ async function pump() {
 }
 
 // --- wiring --------------------------------------------------------------
-function onFilesPicked(input) {
+function addPicked(files) {
   if ((document.body.dataset.state === "done" || document.body.dataset.state === "failed") && !state.pumping) {
     setState("ready");
     els.statusLine.textContent = "";
   }
-  for (const file of Array.from(input.files || [])) addFileEntry(file);
-  input.value = "";
+  for (const file of Array.from(files || [])) addFileEntry(file);
   updateControls();
+}
+
+function onFilesPicked(input) {
+  addPicked(input.files);
+  input.value = "";
 }
 
 async function boot() {
@@ -715,7 +768,7 @@ if (els.openFiles) {
 
 if (els.filesBack) {
   els.filesBack.addEventListener("click", async () => {
-    if (!(await browser.up())) location.hash = "";
+    if (!(await browser.up())) location.hash = "#/upload";
   });
 }
 
@@ -743,4 +796,5 @@ if (els.filesLogin) {
 
 window.addEventListener("hashchange", applyRoute);
 
+applyRoute();
 boot();

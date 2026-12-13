@@ -1,1 +1,143 @@
-/* planner/features/matrix.css — styles scoped under .pf-matrix */
+/* planner/features/matrix.css — Eisenhower matrix; everything scoped under .pf-matrix */
+.pf-matrix {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.pf-matrix .mx-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 360px) {
+  .pf-matrix .mx-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pf-matrix .mx-quad {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pf-matrix .mx-q1 { background: var(--p-pink-soft); }
+.pf-matrix .mx-q2 { background: var(--p-green-soft); }
+.pf-matrix .mx-q3 { background: var(--p-yellow-soft); }
+.pf-matrix .mx-q4 { background: var(--p-blue-soft); }
+
+.pf-matrix .mx-quad-title {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.pf-matrix .mx-sub {
+  margin: 0;
+}
+
+.pf-matrix .mx-count {
+  flex: none;
+  background: rgba(255, 255, 255, 0.75);
+  color: var(--p-ink);
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
+.pf-matrix .mx-tasks {
+  flex: 1 1 auto;
+  margin: 4px 0;
+}
+
+.pf-matrix .mx-task {
+  min-width: 0;
+}
+
+.pf-matrix .mx-task .p-row {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.pf-matrix .mx-checkhit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-top: 2px;
+}
+
+.pf-matrix .mx-task .p-check {
+  flex: none;
+}
+
+.pf-matrix .mx-text {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--p-text);
+  padding: 6px 0;
+  min-height: 40px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.pf-matrix .mx-text:active {
+  opacity: 0.7;
+}
+
+.pf-matrix .mx-text {
+  flex: 1 1 calc(100% - 48px);
+  min-width: 0;
+}
+.pf-matrix .mx-due {
+  flex: none;
+  margin: -6px 0 6px 48px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--p-text);
+}
+
+.pf-matrix .mx-late {
+  background: var(--p-red);
+  color: #fff;
+}
+
+.pf-matrix .mx-none {
+  margin: 2px 0 8px;
+  min-height: 32px;
+}
+
+.pf-matrix .mx-add {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.pf-matrix .mx-empty-hint {
+  max-width: 34ch;
+  margin: 0 auto 12px;
+  line-height: 1.6;
+  color: var(--p-muted);
+}
+
+.pf-matrix .mx-empty-art {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto 8px;
+}
+
+.pf-matrix .mx-foot {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 8px;
+}

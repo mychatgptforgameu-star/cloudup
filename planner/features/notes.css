@@ -1,1 +1,94 @@
 /* planner/features/notes.css — styles scoped under .pf-notes */
+.pf-notes {
+  padding-bottom: 90px;
+  overflow-wrap: anywhere;
+}
+.pf-notes-head {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.pf-notes-add {
+  min-height: 48px;
+  font-size: 16px;
+}
+.pf-notes-grid {
+  columns: 2;
+  column-gap: 10px;
+}
+@media (max-width: 339px) {
+  .pf-notes-grid {
+    columns: 1;
+  }
+}
+.pf-notes-card {
+  position: relative;
+  break-inside: avoid;
+  margin: 0 0 10px;
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  padding: 10px 12px 8px;
+}
+.pf-notes-open {
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 30px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--p-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pf-notes-line {
+  display: block;
+  font-weight: 700;
+  color: var(--p-ink);
+}
+.pf-notes-more {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 14px;
+  white-space: pre-wrap;
+  margin-top: 2px;
+}
+.pf-notes-pin {
+  margin-right: 4px;
+}
+.pf-notes-time {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.pf-notes-pinbtn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 16px;
+  opacity: 0.45;
+  cursor: pointer;
+}
+.pf-notes-pinbtn.on {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.55);
+}
+.pf-notes-empty {
+  column-span: all;
+}
+.pf-notes-empty .p-btn {
+  margin-top: 8px;
+}
+.pf-notes-none {
+  column-span: all;
+  text-align: center;
+  margin: 12px 0;
+}

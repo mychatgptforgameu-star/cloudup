@@ -1,1 +1,95 @@
 /* planner/features/routine.css — styles scoped under .pf-routine */
+.pf-routine {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 24px;
+  overflow-wrap: anywhere;
+}
+.pf-routine .rt-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.pf-routine .p-progress {
+  margin-top: 10px;
+}
+
+/* 7-day strip */
+.pf-routine .rt-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.pf-routine .rt-day {
+  appearance: none;
+  border: 2px solid var(--p-line);
+  background: var(--p-card);
+  border-radius: 12px;
+  min-height: 52px;
+  min-width: 0;
+  padding: 4px 0 6px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  font: inherit;
+  color: var(--p-text);
+  cursor: pointer;
+}
+.pf-routine .rt-day[aria-pressed="true"] {
+  border-color: var(--p-green);
+  background: var(--p-green-soft);
+}
+.pf-routine .rt-dow { font-size: 12px; color: var(--p-muted); }
+.pf-routine .rt-date { font-size: 14px; font-weight: 700; color: var(--p-ink); }
+.pf-routine .rt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--p-line);
+}
+.pf-routine .rt-dot.rt-all { background: var(--p-green); }
+.pf-routine .rt-dot.rt-some { background: var(--p-yellow); }
+
+/* habit rows */
+.pf-routine .rt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.pf-routine .rt-emoji {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  border-radius: 12px;
+  background: var(--p-yellow-soft);
+}
+.pf-routine .rt-name {
+  font-size: 15px;
+  color: var(--p-text);
+  overflow-wrap: anywhere;
+}
+.pf-routine .rt-chip { flex: none; background: var(--p-pink-soft); color: var(--p-ink); }
+.pf-routine .rt-chips {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.pf-routine .rt-mini {
+  padding: 2px 4px;
+  font-size: 11px;
+  border-radius: 8px;
+  min-width: 18px;
+  justify-content: center;
+}
+.pf-routine .rt-edit { flex: none; }
+.pf-routine .rt-add { justify-self: start; width: 100%; }
+
+/* all-habits list: name keeps the full row, day chips drop to a second line */
+.pf-routine .p-list .rt-row { flex-wrap: wrap; row-gap: 4px; }
+.pf-routine .p-list .rt-name { flex: 1 1 calc(100% - 110px); min-width: 0; }
+.pf-routine .p-list .rt-edit { order: 2; }
+.pf-routine .p-list .rt-chips { order: 3; flex: 1 1 100%; padding-left: 50px; flex-wrap: wrap; }

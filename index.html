@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#1E88E5" />
+    <meta name="theme-color" content="#FFF3E2" />
     <title>อัพข้อมูลขึ้นอากาศ</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
@@ -12,6 +12,16 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="อัพข้อมูลขึ้นอากาศ" />
     <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./planner/base.css" />
+    <link rel="stylesheet" href="./planner/shell.css" />
+    <link rel="stylesheet" href="./planner/features/matrix.css" />
+    <link rel="stylesheet" href="./planner/features/routine.css" />
+    <link rel="stylesheet" href="./planner/features/bills.css" />
+    <link rel="stylesheet" href="./planner/features/weekly.css" />
+    <link rel="stylesheet" href="./planner/features/reading.css" />
+    <link rel="stylesheet" href="./planner/features/savings.css" />
+    <link rel="stylesheet" href="./planner/features/notes.css" />
+    <link rel="stylesheet" href="./planner/features/events.css" />
   </head>
   <body data-state="boot">
     <header class="app-header">
@@ -27,6 +37,8 @@
       <p id="notice" class="notice" hidden>ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์รับไฟล์</p>
 
       <p id="status-line" class="status" role="status" aria-live="polite"></p>
+
+      <main id="planner-screen" class="ps-root" hidden></main>
 
       <section id="main-screen" hidden>
         <input
@@ -97,6 +109,8 @@
         </div>
       </section>
     </div>
+
+    <nav id="tabbar" class="ps-tabbar" aria-label="เมนูหลัก"></nav>
 
     <script type="module" src="./app.js"></script>
   </body>

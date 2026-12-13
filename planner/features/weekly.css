@@ -1,1 +1,48 @@
-/* planner/features/weekly.css — styles scoped under .pf-weekly */
+/* planner/features/weekly.css — weekly plan, scoped under .pf-weekly. */
+.pf-weekly {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px 90px;
+  overflow-wrap: anywhere;
+}
+.pf-weekly-nav { gap: 6px; }
+.pf-weekly-label {
+  text-align: center;
+  color: var(--p-ink);
+  font-size: 16px;
+  min-width: 0;
+}
+.pf-weekly-today { justify-self: center; }
+.pf-weekly-goal {
+  appearance: none;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  font: inherit;
+  cursor: pointer;
+  border-left: 5px solid var(--p-yellow);
+}
+.pf-weekly-goal-text { color: var(--p-text); font-size: 15px; white-space: pre-wrap; }
+.pf-weekly-hint { margin: 0 0 10px; }
+.pf-weekly-day { padding: 10px 12px; }
+.pf-weekly-day-head { gap: 6px; }
+.pf-weekly-day-head .p-title { font-size: 15px; }
+.pf-today { border: 2px solid var(--p-green); }
+.pf-weekly-none { margin: 2px 0 0 2px; }
+.pf-weekly-item { gap: 8px; min-height: 40px; }
+.pf-weekly-main {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  min-height: 40px;
+  font: inherit;
+  color: var(--p-text);
+  text-align: left;
+  cursor: pointer;
+  gap: 6px;
+}
+.pf-weekly-text { min-width: 0; }
+.pf-weekly-carry { margin-top: 4px; }

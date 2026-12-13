@@ -1,1 +1,114 @@
 /* planner/features/bills.css — styles scoped under .pf-bills */
+.pf-bills {
+  display: grid;
+  gap: 12px;
+  padding: 12px 2px 28px;
+}
+
+.pf-month {
+  gap: 4px;
+}
+.pf-month-name {
+  text-align: center;
+  color: var(--p-ink);
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.pf-summary {
+  display: grid;
+  gap: 10px;
+}
+.pf-sum-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+.pf-sum-row .p-grow { min-width: 96px; }
+.pf-sum-cell {
+  min-width: 0;
+  text-align: right;
+}
+.pf-num {
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pf-num-total { color: var(--p-ink); }
+.pf-green { color: var(--p-green-dark); }
+.pf-pink { color: var(--p-pink); }
+.pf-progress > i { transition: width 0.2s ease; }
+
+.pf-bill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--p-card);
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  padding: 10px 12px;
+}
+.pf-bill.pf-overdue { background: var(--p-pink-soft); }
+.pf-bill.pf-paid { opacity: 0.85; }
+
+.pf-bill-main {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--p-text);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  cursor: pointer;
+}
+.pf-emoji {
+  flex: none;
+  width: 28px;
+  text-align: center;
+  font-size: 20px;
+}
+.pf-name {
+  display: block;
+  font-weight: 600;
+  color: var(--p-ink);
+  overflow-wrap: anywhere;
+}
+.pf-due {
+  display: block;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pf-overdue .pf-due { color: var(--p-red); font-weight: 600; }
+.pf-amount {
+  flex: none;
+  font-weight: 700;
+  color: var(--p-ink);
+  font-size: 14px;
+  max-width: 45%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.pf-add {
+  width: 100%;
+  min-height: 44px;
+}
+
+.pf-empty-hint {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.pf-empty-art { width: 96px; height: 96px; object-fit: contain; }
+
+@media (max-width: 360px) {
+  .pf-amount { font-size: 13px; max-width: 40%; }
+}

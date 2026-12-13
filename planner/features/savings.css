@@ -1,1 +1,148 @@
 /* planner/features/savings.css — styles scoped under .pf-savings */
+.pf-savings {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.pf-savings .pf-head {
+  display: flex;
+  justify-content: flex-end;
+}
+.pf-savings .pf-hint {
+  margin: 0 0 10px;
+}
+.pf-savings .pf-goals {
+  display: grid;
+  gap: 12px;
+}
+.pf-savings .pf-goal-head {
+  gap: 8px;
+  min-width: 0;
+}
+.pf-savings .pf-emoji {
+  font-size: 22px;
+  line-height: 1;
+  flex: none;
+}
+.pf-savings .pf-goal-title {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--p-ink);
+  text-align: left;
+  padding: 6px 0;
+  min-height: 40px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pf-savings .pf-amount {
+  margin: 6px 0 8px;
+  color: var(--p-ink);
+  font-weight: 600;
+}
+.pf-savings .p-progress {
+  margin-bottom: 10px;
+}
+/* fill-in grid: 10 round felt cells per row, 5 on narrow phones */
+.pf-savings .pf-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+@media (max-width: 360px) {
+  .pf-savings .pf-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.pf-savings .pf-cell {
+  position: relative;
+  appearance: none;
+  border: 2px dashed var(--p-line);
+  background: var(--p-bg);
+  border-radius: 50%;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  color: var(--p-muted);
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--p-line);
+  overflow: hidden;
+}
+.pf-savings .pf-cell.on {
+  background: var(--p-green);
+  border-color: var(--p-green-dark);
+  color: #fff;
+  box-shadow: 0 2px 0 var(--p-green-dark);
+}
+.pf-savings .pf-cell-amount {
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+  letter-spacing: -0.2px;
+}
+.pf-savings .pf-cell.on .pf-cell-amount {
+  opacity: 0;
+}
+.pf-savings .pf-cell-tick {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+}
+.pf-savings .pf-actions {
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.pf-savings .pf-history {
+  gap: 6px;
+}
+.pf-savings .pf-dep {
+  display: block;
+}
+.pf-savings .pf-dep-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--p-green-soft);
+  color: var(--p-text);
+  font: inherit;
+  padding: 6px 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.pf-savings .pf-dep.out .pf-dep-btn {
+  background: var(--p-pink-soft);
+}
+.pf-savings .pf-dep-amount {
+  font-weight: 700;
+  color: var(--p-green-dark);
+  flex: none;
+}
+.pf-savings .pf-dep.out .pf-dep-amount {
+  color: var(--p-red);
+}
+.pf-savings .pf-dep-meta {
+  color: var(--p-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pf-savings .pf-none {
+  color: var(--p-muted);
+  font-size: 13px;
+}

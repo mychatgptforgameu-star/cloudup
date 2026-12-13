@@ -1,1 +1,112 @@
-/* planner/features/reading.css — styles scoped under .pf-reading */
+/* planner/features/reading.css — reading log styles, scoped under .pf-reading */
+.pf-reading {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+.pf-reading .pf-stats .p-title {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.pf-reading .pf-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-reading .pf-chips .p-chip {
+  min-height: 40px;
+  padding: 4px 14px;
+  cursor: pointer;
+}
+.pf-reading .pf-book {
+  display: grid;
+  gap: 8px;
+}
+.pf-reading .pf-title-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  width: 100%;
+  min-height: 40px;
+  text-align: start;
+  font: inherit;
+  cursor: pointer;
+  color: inherit;
+}
+.pf-reading .pf-title-btn .p-title {
+  display: block;
+  overflow-wrap: anywhere;
+  padding-top: 6px;
+}
+.pf-reading .pf-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pf-reading .pf-pages {
+  flex: none;
+  color: var(--p-text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pf-reading .pf-meta {
+  flex-wrap: wrap;
+}
+.pf-reading .pf-status {
+  flex: none;
+}
+.pf-reading .pf-status.st-reading {
+  background: var(--p-green-soft);
+  color: var(--p-green-dark);
+}
+.pf-reading .pf-status.st-want {
+  background: var(--p-blue-soft);
+}
+.pf-reading .pf-status.st-done {
+  background: var(--p-pink-soft);
+  color: var(--p-red);
+}
+.pf-reading .pf-stars {
+  display: flex;
+  gap: 0;
+}
+.pf-reading .pf-star {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--p-line);
+  cursor: pointer;
+}
+.pf-reading .pf-star.on {
+  color: var(--p-yellow);
+  text-shadow: 0 1px 0 #e0b448;
+}
+.pf-reading .p-sub {
+  overflow-wrap: anywhere;
+}
+.pf-reading .pf-none {
+  text-align: center;
+  padding: 8px 0;
+}
+.pf-reading .pf-foot {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 12px;
+}
+.pf-reading .pf-empty-art {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto 8px;
+}
+.pf-reading .p-empty .p-btn {
+  margin-top: 10px;
+}

@@ -1,11 +1,11 @@
 :root {
-  --bg: #f7fafc;
-  --fg: #14181c;
-  --muted: #5a6672;
+  --bg: #fff3e2;
+  --fg: #4a3a33;
+  --muted: #9a8478;
   --card: #ffffff;
-  --line: #e2eaf0;
-  --accent: #1e88e5;
-  --accent-2: #26c6da;
+  --line: #f0dcc6;
+  --accent: #8dbf4e;
+  --accent-2: #5f8f2c;
   --on-accent: #ffffff;
   --ok: #1e8e5a;
   --ok-bg: #e7f6ee;
@@ -14,26 +14,6 @@
   --warn-bg: #fdf0e4;
   --warn: #a6480c;
   color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #101418;
-    --fg: #e7ebef;
-    --muted: #a4adb6;
-    --card: #1a1f24;
-    --line: #2a323a;
-    --accent: #64b5f6;
-    --accent-2: #4dd0e1;
-    --on-accent: #04233f;
-    --ok: #6ee7a8;
-    --ok-bg: #12291f;
-    --danger: #ff8a8a;
-    --danger-bg: #2c1717;
-    --warn-bg: #2c1d10;
-    --warn: #ffb27a;
-    color-scheme: dark;
-  }
 }
 
 * {
@@ -47,7 +27,7 @@ body {
 
 body {
   min-height: 100vh;
-  padding-block: 0 24px;
+  padding-block: 0 calc(96px + env(safe-area-inset-bottom, 0px));
   background: var(--bg);
   color: var(--fg);
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", "Sukhumvit Set", sans-serif;
@@ -61,8 +41,9 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* backdrop: the owner's two dogs and the plush bunny, pinned to the bottom */
-body[data-state]::before {
+/* backdrop: upload shows the owner's two dogs and the plush bunny; every
+   planner route shows the felt meadow behind the tab bar */
+body[data-route="upload"]::before {
   content: "";
   position: fixed;
   left: 0;
@@ -74,29 +55,47 @@ body[data-state]::before {
   z-index: 0;
 }
 
+body[data-route]:not([data-route="upload"]):not([data-route="files"])::before {
+  content: "";
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(52px + env(safe-area-inset-bottom, 0px));
+  max-width: 520px;
+  margin-inline: auto;
+  height: 140px;
+  background: url("./planner/art/meadow.webp") center bottom / 100% auto no-repeat;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* the upload notice and its status line belong to the upload screen only */
+body:not(.on-upload) #notice,
+body:not(.on-upload) #status-line {
+  display: none;
+}
+
 .app-header,
 .shell {
   position: relative;
   z-index: 1;
 }
 
-/* header band ------------------------------------------------------------ */
+/* header ----------------------------------------------------------------- */
 .app-header {
-  background: linear-gradient(135deg, #1e88e5, #26c6da);
-  color: #fff;
-  border-radius: 0 0 24px 24px;
+  background: transparent;
+  color: #7a3b2e;
   padding-top: max(20px, env(safe-area-inset-top, 0px));
   padding-bottom: 22px;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
   margin-bottom: 18px;
-  box-shadow: 0 6px 18px rgba(30, 136, 229, 0.22);
 }
 
 .app-header,
 .pick,
 .btn-start {
-  text-shadow: 0 1px 2px rgba(10, 60, 120, 0.35);
+  text-shadow: none;
 }
 
 .app-header-inner {
@@ -113,7 +112,7 @@ body[data-state]::before {
   font-size: 0.9rem;
   font-weight: 500;
   opacity: 1;
-  color: #fff;
+  color: #7a3b2e;
 }
 
 .lede {
@@ -123,6 +122,10 @@ body[data-state]::before {
 .logo {
   width: 48px;
   height: 48px;
+  padding: 10px;
+  border-radius: 50%;
+  background: #8dbf4e;
+  box-sizing: border-box;
 }
 
 h1 {
@@ -130,6 +133,9 @@ h1 {
   font-size: 1.35rem;
   font-weight: 700;
   line-height: 1.25;
+  color: #7a3b2e;
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* misc ------------------------------------------------------------------- */
@@ -199,7 +205,7 @@ body[data-state="done"] .status::before {
   padding: 12px 14px;
   font-size: 16px;
   font-family: inherit;
-  border-radius: 14px;
+  border-radius: 18px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--fg);
@@ -226,14 +232,14 @@ body[data-state="done"] .status::before {
   min-height: 168px;
   padding: 16px;
   border: 0;
-  border-radius: 20px;
-  background: linear-gradient(135deg, #1e88e5, #26c6da);
-  color: #fff;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
   font: inherit;
   font-size: 1.15rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 10px 24px rgba(30, 136, 229, 0.28);
+  box-shadow: 0 4px 0 var(--accent-2);
 }
 
 .pick-icon {
@@ -245,19 +251,14 @@ body[data-state="done"] .status::before {
   min-height: 48px;
   flex-direction: row;
   gap: 0;
-  border-radius: 14px;
+  border-radius: 999px;
   border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg);
+  background: #fff1c9;
+  color: #7a3b2e;
   font-size: 0.95rem;
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow: 0 3px 0 var(--line);
   text-shadow: none;
-}
-
-.pick-secondary,
-#sender-input,
-.file {
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
 }
 
 .pick:active {
@@ -288,8 +289,9 @@ body[data-state="done"] .status::before {
   min-width: 0;
   padding: 10px 14px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--card);
+  box-shadow: 0 3px 0 var(--line);
 }
 
 .file-top {
@@ -384,12 +386,12 @@ progress::-webkit-progress-bar {
 }
 
 progress::-webkit-progress-value {
-  background: linear-gradient(90deg, #1e88e5, #26c6da);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
   border-radius: 999px;
 }
 
 progress::-moz-progress-bar {
-  background: #1e88e5;
+  background: var(--accent);
   border-radius: 999px;
 }
 
@@ -436,7 +438,7 @@ body[data-state="uploading"] .upload-hint {
   display: grid;
   gap: 10px;
   position: sticky;
-  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   z-index: 2;
   padding-top: 8px;
   background: linear-gradient(to top, var(--bg) 70%, transparent);
@@ -452,13 +454,13 @@ body.has-files .pick {
   gap: 6px;
   padding: 8px 10px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--accent);
+  border-radius: 999px;
+  background: #fff1c9;
+  color: #7a3b2e;
   font-size: 0.95rem;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: none;
+  box-shadow: 0 3px 0 var(--line);
   text-shadow: none;
 }
 
@@ -477,14 +479,14 @@ body.has-files .pick-icon {
   min-height: 56px;
   padding: 14px 18px;
   border: 0;
-  border-radius: 16px;
-  background: linear-gradient(135deg, #1e88e5, #26c6da);
-  color: #fff;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
   font: inherit;
   font-size: 1.05rem;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(30, 136, 229, 0.35);
+  box-shadow: 0 4px 0 var(--accent-2);
 }
 
 .btn-start:disabled {
@@ -510,9 +512,9 @@ body[data-state="done"] .total {
   min-height: 48px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--fg);
+  border-radius: 999px;
+  background: #fff1c9;
+  color: #7a3b2e;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -524,9 +526,9 @@ body[data-state="done"] .total {
   min-height: 48px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--fg);
+  border-radius: 999px;
+  background: #fff1c9;
+  color: #7a3b2e;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -544,9 +546,9 @@ body[data-state="done"] .total {
   min-height: 44px;
   padding: 10px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--card);
-  color: var(--fg);
+  border-radius: 999px;
+  background: #fff1c9;
+  color: #7a3b2e;
   font: inherit;
   font-size: 0.9rem;
   font-weight: 600;
@@ -578,7 +580,7 @@ body[data-state="done"] .total {
   padding: 12px 14px;
   font-size: 16px;
   font-family: inherit;
-  border-radius: 14px;
+  border-radius: 18px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--fg);
@@ -592,14 +594,13 @@ body[data-state="done"] .total {
   min-height: 48px;
   padding: 12px 18px;
   border: 0;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #1e88e5, #26c6da);
-  color: #fff;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
   font: inherit;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(30, 136, 229, 0.28);
-  text-shadow: 0 1px 2px rgba(10, 60, 120, 0.35);
+  box-shadow: 0 4px 0 var(--accent-2);
 }
 
 #files-error,
@@ -631,8 +632,9 @@ body[data-state="done"] .total {
   min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--card);
+  box-shadow: 0 3px 0 var(--line);
 }
 
 .fitem-open {
@@ -797,7 +799,7 @@ body.previewing {
   min-height: 44px;
   min-width: 44px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: 999px;
   font: inherit;
   font-size: 0.85rem;
   font-weight: 600;
@@ -808,8 +810,8 @@ body.previewing {
 
 .fitem-get {
   border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--accent);
+  background: #fff1c9;
+  color: #7a3b2e;
 }
 
 .fitem-get:disabled {
@@ -819,8 +821,8 @@ body.previewing {
 
 .fitem-link {
   border: 0;
-  background: linear-gradient(135deg, #1e88e5, #26c6da);
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 [hidden] {
