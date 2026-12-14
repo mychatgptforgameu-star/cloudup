@@ -77,6 +77,10 @@ function setup(prelude = SECRET_LINE) {
       parentId,
       getId: () => id,
       getName: () => name,
+      trashed: false,
+      isTrashed() {
+        return this.trashed;
+      },
       getFoldersByName(n) {
         const list = [];
         for (const f of folders) {
@@ -419,6 +423,22 @@ test("folders are created once, then reused on a second call", () => {
     JSON.parse(h.fetchCalls[1].opts.payload).parents,
     [h.created[2].id]
   );
+});
+
+test("a day folder in the trash is skipped: the next upload makes a fresh one", () => {
+  const h = setup();
+  h.post(okBody());
+  assert.equal(h.created.length, 3);
+  const oldDay = h.created[1];
+  const oldSender = h.created[2];
+  oldDay.trashed = true;
+  h.post(okBody());
+  assert.equal(h.created.length, 5, "a new day folder and a new sender folder");
+  assert.equal(h.created[3].name, oldDay.name);
+  assert.notEqual(h.created[3].id, oldDay.id);
+  assert.equal(h.created[4].parentId, h.created[3].id);
+  assert.deepEqual(JSON.parse(h.fetchCalls[1].opts.payload).parents, [h.created[4].id]);
+  assert.notEqual(h.created[4].id, oldSender.id);
 });
 
 test("existing folders are found and not recreated", () => {
@@ -1124,18 +1144,36 @@ test("T3 a bad ticket is not_found and a bad id is bad_id, no fetch and no PATCH
   assert.equal(h.patchLog.length, 0);
 });
 
-test("T4 a folder, an already trashed file and a Drive 404 are not_found with no PATCH", () => {
+test("T4 an already trashed file and a Drive 404 are not_found with no PATCH", () => {
   const h = setup();
-  const folder = "FILE000033";
   const trashed = "FILE000034";
   const gone = "FILE000035";
-  h.fileOf(folder, { mimeType: FOLDER_MIME });
   h.fileOf(trashed, { trashed: true });
   h.fileStatus(gone, 404, {});
-  for (const id of [folder, trashed, gone]) {
+  for (const id of [trashed, gone]) {
     assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "not_found" });
   }
   assert.equal(h.patchLog.length, 0);
+});
+
+test("T4c the upload root itself is never trashed, even with a valid ticket", () => {
+  const h = setup();
+  const rootId = "ROOT000001";
+  h.fileOf(rootId, { mimeType: FOLDER_MIME });
+  h.cacheMap.set("root_id", rootId);
+  assert.deepEqual(h.postTrash(rootId, ticketOf(rootId)).body, { ok: false, error: "not_found" });
+  assert.equal(h.patchLog.length, 0);
+});
+
+// Owner 2026-12-15: folders get the ลบ button too (was: folders refused).
+test("T4b a listed folder is trashed with one PATCH, like a file", () => {
+  const h = setup();
+  const folder = "FILE000033";
+  h.fileOf(folder, { mimeType: FOLDER_MIME });
+  assert.deepEqual(h.postTrash(folder, ticketOf(folder)).body, { ok: true, id: folder });
+  assert.equal(h.patchLog.length, 1);
+  assert.equal(h.patchLog[0].id, folder);
+  assert.equal(h.patchLog[0].payload, '{"trashed":true}');
 });
 
 test("T5 a Drive 500 on the PATCH is drive_500 and keeps the ledger entry", () => {

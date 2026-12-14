@@ -678,7 +678,10 @@ function handleLink_(body) {
   });
 }
 
-/** C5: move one file to the Drive trash (recoverable for 30 days). */
+/**
+ * C5: move one listed file or folder to the Drive trash (recoverable for 30
+ * days; a folder takes its contents along). The upload root itself is refused.
+ */
 function handleTrash_(body) {
   const secret = secret_();
   if (!secret) {
@@ -692,6 +695,9 @@ function handleTrash_(body) {
     return jsonOut({ ok: false, error: "bad_id" });
   }
   if (!ticketOk_(secret, id, body.t)) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+  if (id === cachedRootId_()) {
     return jsonOut({ ok: false, error: "not_found" });
   }
 
@@ -711,7 +717,7 @@ function handleTrash_(body) {
   } catch (err) {
     data = {};
   }
-  if (!data || data.trashed === true || data.mimeType === FOLDER_MIME) {
+  if (!data || data.trashed === true) {
     return jsonOut({ ok: false, error: "not_found" });
   }
 
@@ -848,14 +854,19 @@ function sweepShares() {
 /**
  * Find-or-create the child folder `name` of `parent`, serialized by the script
  * lock so parallel requests do not make duplicates. The lock is always released.
+ * A folder in the trash is skipped: an upload must never land in one (the
+ * owner can trash a day folder from the app and upload again the same day).
  */
 function ensureFolder(parent, name) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const it = parent.getFoldersByName(name);
-    if (it.hasNext()) {
-      return it.next();
+    while (it.hasNext()) {
+      const found = it.next();
+      if (!found.isTrashed()) {
+        return found;
+      }
     }
     return parent.createFolder(name);
   } finally {

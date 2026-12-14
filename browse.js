@@ -595,7 +595,7 @@ export function createBrowser({
   }
 
   /**
-   * Move one file to the Drive trash. The row leaves the list at once (the
+   * Move one file or folder to the Drive trash. The row leaves the list at once (the
    * server takes seconds); a failed answer puts it back where it was.
    * True when the server trashed it.
    */
@@ -635,6 +635,7 @@ export function createBrowser({
       return false;
     }
     dropCachedList(folderKey(topFolder()));
+    dropCachedList(item.id); // a trashed folder's own cached listing
     tick();
     return true;
   }

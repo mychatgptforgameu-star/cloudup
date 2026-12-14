@@ -447,7 +447,9 @@ function closePreview() {
 function requestTrash(item, button) {
   if (pendingTrash.has(item.id)) return;
   const yes = window.confirm(
-    'ย้าย "' + item.name + '" ไปถังขยะของ Drive ใช่ไหม? กู้คืนได้ภายใน 30 วัน',
+    item.kind === "folder"
+      ? 'ย้ายโฟลเดอร์ "' + item.name + '" และไฟล์ทั้งหมดข้างใน ไปถังขยะของ Drive ใช่ไหม? กู้คืนได้ภายใน 30 วัน'
+      : 'ย้าย "' + item.name + '" ไปถังขยะของ Drive ใช่ไหม? กู้คืนได้ภายใน 30 วัน',
   );
   if (!yes) return;
   pendingTrash.add(item.id);
@@ -644,7 +646,7 @@ function buildRow(item) {
   body.className = "fitem-body";
   li.append(actions, body);
   wireSwipe(li, body, actions);
-  actions.append(hideButton(item));
+  actions.append(hideButton(item), deleteButton(item));
   if (item.kind === "folder") {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
@@ -654,7 +656,6 @@ function buildRow(item) {
     body.append(openBtn);
     return li;
   }
-  actions.append(deleteButton(item));
   const thumb = browser.state.thumbs.get(item.id);
   if (typeof thumb === "string" && thumb.startsWith("data:image/")) {
     const img = document.createElement("img");
