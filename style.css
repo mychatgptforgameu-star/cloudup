@@ -41,20 +41,8 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* backdrop: upload shows the owner's two dogs and the plush bunny; every
-   planner route shows the felt meadow behind the tab bar */
-body[data-route="upload"]::before {
-  content: "";
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 42vh;
-  background: url("./bg-dogs.webp") center bottom / contain no-repeat;
-  pointer-events: none;
-  z-index: 0;
-}
-
+/* backdrop: every planner route shows the felt meadow behind the tab bar;
+   upload and files stay plain (owner 12-14 asked the dog backdrop removed) */
 body[data-route]:not([data-route="upload"]):not([data-route="files"])::before {
   content: "";
   position: fixed;
