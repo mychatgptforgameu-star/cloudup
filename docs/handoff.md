@@ -1,9 +1,10 @@
 # Handoff
-Updated: 2026-12-14 14:40 (session b46947)
+Updated: 2026-12-14 14:50 (session b46947)
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
 - 12-14 14:40 upload hang fix (owner: stuck at 92%, 2ee03f3, sw v30, live): `app.js` uploadFetch -> xhrPut (stall watchdog STALL_MS 30 s / REPLY_MS 60 s, TimeoutError), timedFetch, startWithRetry (45 s x3), autoRetry (x2), MAX_CONCURRENT 4; `uploader.js` progress after each 308. Test: `C:\Users\U\kimi-work\cloudup-live\upstall2.mjs <base>` (fake Apps Script + Drive via page.route; hung start + hung chunk). Real phone not tested.
+- 12-14 14:50 OPEN: owner sent a LINE screenshot (swipe row left -> ซ่อน / ลบ) "อยากให้มีปุ่มลบแบบนี้ในแอพ". Scope asked: planner lists + upload queue (local, safe) vs files in Drive (ดูไฟล์; needs new receiver action `trash`, clasp redeploy). Existing deletes: sheet danger buttons in `planner/features/*.js` (e.g. notes.js:271), shell sheet `planner/shell.js:336`; receiver actions `receiver/Code.js:91-103` (no delete).
 - Web LIVE https://mychatgptforgameu-star.github.io/cloudup/ = https://is.gd/upakat (permanent). No-login PWA, title "อัพข้อมูลขึ้นอากาศ", dogs+bunny backdrop `bg-dogs.webp` on the upload screen.
 - Android app `android/` DONE 12-12 (Kotlin/Compose/WorkManager, `builds/CloudUp-1.0.apk`, delivered via gofile, `builds/gofile-upload.json` gitignored, never print its token). Old title, no sender field/backdrop parity (owner not asked).
 - iOS app `ios/` built + CI green (run 48985921077); waits for Apple enrollment approval, then P14 steps (bundle id, ASC key, 4 secrets); first TestFlight upload needs the owner's OK.
