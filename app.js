@@ -332,6 +332,7 @@ const pendingTrash = new Set();
 // --- swipe rows (LINE style: slide left to show ซ่อน / ลบ) ----------------
 const SWIPE_MIN = 10; // px a drag needs before it counts as horizontal
 const SWIPE_OPEN = 40; // px of slide that leaves the row open
+const SWIPE_CLICK_MS = 400; // a click this soon after a drag belongs to the drag
 let openRow = null; // the open row's controls, one at a time
 
 function closeOpenRow() {
@@ -461,12 +462,45 @@ function requestTrash(item, button) {
   });
 }
 
+// The action buttons fire on the finger's lift (pointerup), not on click:
+// right after a swipe, mobile Chrome swallows the first tap's click, so the
+// owner had to tap ลบ twice. The click that may still follow is ignored;
+// a click with no pointer before it (keyboard) still works.
+const TAP_SLOP = 10; // px a finger may wander and still count as a tap
 function actionButton(className, label, onClick) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = className;
   btn.textContent = label;
-  btn.addEventListener("click", () => onClick(btn));
+  let downId = null;
+  let downX = 0;
+  let downY = 0;
+  let firedAt = 0;
+  btn.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    downId = event.pointerId;
+    downX = event.clientX;
+    downY = event.clientY;
+  });
+  btn.addEventListener("pointercancel", () => {
+    downId = null;
+  });
+  btn.addEventListener("pointerup", (event) => {
+    if (downId === null || event.pointerId !== downId) return;
+    downId = null;
+    if (Math.abs(event.clientX - downX) > TAP_SLOP || Math.abs(event.clientY - downY) > TAP_SLOP) return;
+    if (btn.disabled) return;
+    event.preventDefault();
+    firedAt = performance.now();
+    onClick(btn);
+  });
+  btn.addEventListener("click", (event) => {
+    if (performance.now() - firedAt < 1000) {
+      event.preventDefault();
+      return;
+    }
+    onClick(btn);
+  });
   return btn;
 }
 
@@ -493,6 +527,8 @@ function wireSwipe(li, body, actions) {
   let down = false;
   let horizontal = false;
   let dragged = false;
+  let dragEndAt = 0;
+  let closedAt = 0;
 
   const offset = () => actions.getBoundingClientRect().width + 4;
 
@@ -533,11 +569,20 @@ function wireSwipe(li, body, actions) {
     event.preventDefault();
   };
 
-  const onUp = () => {
+  const onUp = (event) => {
     if (!down) return;
     down = false;
-    if (!horizontal) return;
+    if (!horizontal) {
+      // A plain tap on an open row closes it on the lift (the click may never
+      // come after a swipe, see actionButton); the click that follows is eaten.
+      if (event && event.type === "pointerup" && li.classList.contains("open")) {
+        closedAt = performance.now();
+        inst.close();
+      }
+      return;
+    }
     horizontal = false;
+    dragEndAt = performance.now();
     body.classList.remove("dragging");
     if (pos > SWIPE_OPEN) {
       if (openRow && openRow !== inst) openRow.close();
@@ -562,18 +607,24 @@ function wireSwipe(li, body, actions) {
   body.addEventListener("pointerup", onUp);
   body.addEventListener("pointercancel", onUp);
 
-  // Capture phase: a drag eats the click; a tap on an open row closes it
-  // instead of opening the file. Taps on the action buttons pass through.
+  // Capture phase: a drag eats the click that a mouse sends right after it; a
+  // tap on an open row closes it instead of opening the file. Taps on the
+  // action buttons always pass through. A finger swipe sends no click, so the
+  // drag mark expires (SWIPE_CLICK_MS) instead of eating the next tap.
   li.addEventListener(
     "click",
     (event) => {
-      if (dragged) {
-        dragged = false;
+      const now = performance.now();
+      const afterDrag = dragged && now - dragEndAt < SWIPE_CLICK_MS;
+      const afterClose = now - closedAt < 1000;
+      dragged = false;
+      closedAt = 0;
+      if (actions.contains(event.target)) return;
+      if (afterDrag || afterClose) {
         event.stopPropagation();
         event.preventDefault();
         return;
       }
-      if (actions.contains(event.target)) return;
       if (li.classList.contains("open")) {
         event.stopPropagation();
         inst.close();
