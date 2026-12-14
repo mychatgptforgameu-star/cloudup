@@ -319,6 +319,27 @@ test("progress is reported up to the total size", async () => {
   assert.deepEqual(seen, [[64, 64]]);
 });
 
+test("progress is reported after every chunk, not only at the end", async () => {
+  const seen = [];
+  const fetchFn = recorder((url, options) => {
+    if (options.method === "POST") return new Response("", { status: 200, headers: { Location: SESSION } });
+    const m = /bytes (\d+)-(\d+)\/(\d+)/.exec(options.headers["Content-Range"]);
+    if (Number(m[2]) + 1 < Number(m[3])) return new Response("", { status: 308, headers: { Range: `bytes=0-${m[2]}` } });
+    return new Response(JSON.stringify({ id: "id-c" }), { status: 200 });
+  });
+  const result = await uploadFile({
+    file: makeFile(600000),
+    folderId: "F",
+    token: "t",
+    fetchFn,
+    sleep: noSleep,
+    chunkSize: 262144,
+    onProgress: (loaded, total) => seen.push([loaded, total]),
+  });
+  assert.equal(result.status, "done");
+  assert.deepEqual(seen, [[262144, 600000], [524288, 600000], [600000, 600000]]);
+});
+
 test("startSession is used instead of the Drive init POST", async () => {
   const fetchFn = recorder(() => new Response(JSON.stringify({ id: "id-ss" }), { status: 200 }));
   let started = 0;

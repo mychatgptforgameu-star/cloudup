@@ -1,4 +1,4 @@
-// app.js — UI, queue (2 at a time) and progress.
+// app.js — UI, queue (4 at a time) and progress.
 // No login: every upload asks the Apps Script server for a session, then the
 // browser PUTs the bytes straight to Google. All network work goes through
 // uploader.js / server.js with an injected fetch: the real one in production,
@@ -17,7 +17,7 @@ import { createPlanner, parseRoute } from "./planner/shell.js";
 const DONE_KEY = "cloudup.done";
 const SENDER_KEY = "cloudup.sender";
 const MOCK_ENDPOINT = "https://script.google.com/macros/s/MOCK/exec";
-const MAX_CONCURRENT = 3;
+const MAX_CONCURRENT = 4;
 const MOCK = /(?:^|[?&])mock=1(?:&|$)/.test(window.location.search);
 
 const state = {
@@ -95,16 +95,130 @@ function formatSize(bytes) {
 }
 
 // --- abortable upload fetch ----------------------------------------------
-function uploadFetch(url, options = {}) {
+// Watchdog (owner 12-14: upload hung at 92%): a request that stops moving is
+// dropped as a TimeoutError, which uploader.js counts as a failure, backs off
+// and resyncs; so one stalled phone connection can never hang the queue.
+const STALL_MS = 30000; // chunk body: no bytes sent for this long
+const REPLY_MS = 60000; // body sent (or no body): no answer for this long
+const START_MS = 45000; // Apps Script "start" call
+const START_TRIES = 3;
+
+function timeoutError(what) {
+  const err = new Error(`${what} timed out`);
+  err.name = "TimeoutError";
+  return err;
+}
+
+// fetch with a deadline; `controller` may also be aborted from outside.
+function timedFetch(url, options, controller, ms) {
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, ms);
+  return Promise.resolve()
+    .then(() => state.fetchFn(url, { ...options, signal: controller.signal }))
+    .catch((err) => {
+      throw timedOut ? timeoutError("request") : err;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+// Chunk PUT over XHR: real upload progress (the bar moves inside a 16 MB
+// chunk) and a stall watchdog. Resolves to a fetch-like Response.
+function xhrPut(url, { method = "PUT", headers = {}, body }, signal, onSent) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let timer = 0;
+    let stalled = false;
+    const arm = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        stalled = true;
+        xhr.abort();
+      }, ms);
+    };
+    const onAbort = () => xhr.abort();
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    };
+    xhr.open(method, url);
+    for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v);
+    xhr.upload.onprogress = (e) => {
+      arm(e.lengthComputable && e.loaded >= e.total ? REPLY_MS : STALL_MS);
+      if (onSent) onSent(e.loaded);
+    };
+    xhr.upload.onload = () => arm(REPLY_MS);
+    xhr.onload = () => {
+      finish();
+      const text = xhr.responseText || "";
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        headers: { get: (name) => xhr.getResponseHeader(name) },
+        json: () => Promise.resolve().then(() => JSON.parse(text)),
+      });
+    };
+    xhr.onerror = () => {
+      finish();
+      reject(new TypeError("network error"));
+    };
+    xhr.onabort = () => {
+      finish();
+      if (stalled) {
+        reject(timeoutError("upload"));
+      } else {
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        reject(err);
+      }
+    };
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort);
+    arm(STALL_MS);
+    xhr.send(body);
+  });
+}
+
+function uploadFetch(url, options = {}, onSent = null) {
   const controller = new AbortController();
   uploads.add(controller);
   const done = () => uploads.delete(controller);
+  const body = options.body;
+  const useXhr = !MOCK && typeof XMLHttpRequest === "function" && typeof Blob === "function" && body instanceof Blob && body.size > 0;
   try {
-    return Promise.resolve(state.fetchFn(url, { ...options, signal: controller.signal })).finally(done);
+    const p = useXhr ? xhrPut(url, options, controller.signal, onSent) : timedFetch(url, options, controller, REPLY_MS);
+    return p.finally(done);
   } catch (err) {
     done();
     return Promise.reject(err);
   }
+}
+
+// Apps Script "start" with a deadline and a few tries. Not in `uploads`:
+// a page coming back must not abort it (that would fail the item at once).
+async function startWithRetry(args) {
+  let last = null;
+  for (let attempt = 1; attempt <= START_TRIES; attempt += 1) {
+    const controller = new AbortController();
+    try {
+      return await startUpload({
+        ...args,
+        fetchFn: (url, options) => timedFetch(url, options, controller, START_MS),
+      });
+    } catch (err) {
+      last = err;
+      // A server answer (start:...) other than a timeout or a network error is final.
+      const msg = String((err && err.message) || err);
+      if (/^start:(?!http_5)/.test(msg)) break;
+      if (attempt < START_TRIES) await new Promise((r) => setTimeout(r, 2000 * attempt));
+    }
+  }
+  throw last;
 }
 
 function abortUploads() {
@@ -581,15 +695,24 @@ async function runItem(item) {
     }
     const result = await uploadFile({
       file: item.file,
-      fetchFn: uploadFetch,
+      // Bytes sent inside a chunk move the bar: loaded = chunk start + sent.
+      fetchFn: (url, options = {}) => {
+        const range = /^bytes (\d+)-/.exec((options.headers && options.headers["Content-Range"]) || "");
+        const base = range ? Number(range[1]) : null;
+        return uploadFetch(url, options, base === null ? null : (sent) => {
+          const loaded = Math.min(base + sent, item.file.size);
+          if (loaded <= item.loaded) return;
+          item.loaded = loaded;
+          renderFile(item);
+          updateTotals();
+        });
+      },
       sessionUrl: item.sessionUrl,
       chunkSize: CHUNK_SIZE,
       appProperties: key ? appPropertiesFor(key) : null,
       startSession: () =>
-        startUpload({
+        startWithRetry({
           endpoint: state.endpoint,
-          // Not abortable: an aborted start would fail the item at once.
-          fetchFn: state.fetchFn,
           fileName: item.file.name,
           mimeType: item.file.type || "application/octet-stream",
           size: item.file.size,
@@ -631,6 +754,19 @@ async function runItem(item) {
     updateTotals();
     updateControls();
   }
+}
+
+// Failed items get two automatic retries (from their own session URL) before
+// the retry button is the only way; returns true when a retry is scheduled.
+const AUTO_RETRIES = 2;
+function autoRetry() {
+  const again = state.files.filter((f) => f.status === "failed" && (f.autoRetries || 0) < AUTO_RETRIES);
+  if (again.length === 0) return false;
+  for (const f of again) f.autoRetries = (f.autoRetries || 0) + 1;
+  setTimeout(() => {
+    if (!state.paused && !state.pumping) resumeUploads();
+  }, 3000);
+  return true;
 }
 
 async function pump() {
@@ -676,6 +812,8 @@ async function pump() {
     } catch {
       /* unsupported: banner still shows */
     }
+  } else if (failed > 0 && autoRetry()) {
+    els.statusLine.textContent = `เน็ตสะดุด กำลังลองส่ง ${failed} ไฟล์ใหม่…`;
   } else if (failed > 0) {
     els.statusLine.textContent = `ส่งเสร็จ ${state.doneCount} · ไม่สำเร็จ ${failed}`;
     setState("failed");

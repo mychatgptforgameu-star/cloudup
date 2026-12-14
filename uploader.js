@@ -289,6 +289,7 @@ export async function uploadFile({
       const next = parseResumeOffset(res.headers, end + 1);
       if (next > start) failures = 0;
       start = Math.min(Math.max(next, start), total);
+      progress(start); // the bar moves after every chunk, not only at the end
       continue;
     } else if (res.ok) {
       const data = await res.json().catch(() => ({}));
