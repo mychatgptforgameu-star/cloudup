@@ -451,12 +451,13 @@ function requestTrash(item, button) {
   if (!yes) return;
   pendingTrash.add(item.id);
   button.disabled = true;
-  els.filesStatus.hidden = true;
+  els.filesStatus.textContent = "ย้ายไปถังขยะแล้ว";
+  els.filesStatus.hidden = false;
   browser.trash(item).then((gone) => {
     pendingTrash.delete(item.id);
-    if (!gone) return;
-    els.filesStatus.textContent = "ย้ายไปถังขยะแล้ว";
-    els.filesStatus.hidden = false;
+    if (gone) return;
+    els.filesStatus.hidden = true;
+    renderFiles();
   });
 }
 
@@ -689,6 +690,7 @@ function renderFiles() {
   openRow = null;
   let shown = 0;
   for (const item of s.items) {
+    if (pendingTrash.has(item.id)) continue;
     if (!s.showHidden && browser.isHidden(item.id)) continue;
     els.filesList.append(buildRow(item));
     shown += 1;

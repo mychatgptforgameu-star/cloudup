@@ -594,13 +594,32 @@ export function createBrowser({
     tick();
   }
 
-  /** Move one file to the Drive trash. True when it left the list. */
+  /**
+   * Move one file to the Drive trash. The row leaves the list at once (the
+   * server takes seconds); a failed answer puts it back where it was.
+   * True when the server trashed it.
+   */
   async function trash(item) {
     state.error = null;
+    const at = state.items.findIndex((entry) => entry.id === item.id);
+    const row = at >= 0 ? state.items[at] : null;
+    const link = state.links.get(item.id);
+    if (row) state.items = state.items.filter((entry) => entry.id !== item.id);
+    state.links.delete(item.id);
+    tick();
+    const putBack = () => {
+      if (row && !state.items.some((entry) => entry.id === item.id)) {
+        const items = state.items.slice();
+        items.splice(Math.min(at, items.length), 0, row);
+        state.items = items;
+        if (link) state.links.set(item.id, link);
+      }
+    };
     let answer;
     try {
       answer = await api.trash(token, { id: item.id, t: item.t });
     } catch {
+      putBack();
       state.error = "network";
       tick();
       return false;
@@ -610,12 +629,11 @@ export function createBrowser({
         failAuth();
         return false;
       }
+      putBack();
       state.error = (answer && answer.error) || "server";
       tick();
       return false;
     }
-    state.items = state.items.filter((entry) => entry.id !== item.id);
-    state.links.delete(item.id);
     dropCachedList(folderKey(topFolder()));
     tick();
     return true;

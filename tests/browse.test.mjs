@@ -445,6 +445,27 @@ test("M36 trash answers: not_found keeps the row and shows the error, network to
   assert.deepEqual(browser.state.items.map((i) => i.id), ["A"]);
 });
 
+test("M36b the row leaves at once, before the server answers; a failure puts it back in place", async () => {
+  let release;
+  let reply = { ok: true, id: "B" };
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("A"), fileItem("B"), fileItem("C")] });
+    },
+    trash: () => new Promise((resolve) => { release = () => resolve(reply); }),
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const pending = browser.trash({ id: "B", t: "tB" });
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A", "C"], "gone before the answer");
+  reply = { ok: false, error: "not_found" };
+  release();
+  assert.equal(await pending, false);
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A", "B", "C"], "back in its old place");
+  assert.equal(browser.state.error, "not_found");
+});
+
 test("M37 an auth answer on trash logs out and answers false", async () => {
   const api = fakeApi({ trash: async () => ({ ok: false, error: "auth" }) });
   const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
