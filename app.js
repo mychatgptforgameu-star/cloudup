@@ -7,7 +7,7 @@
 import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
 import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
-import { startUpload, login, listFolder, fetchThumbs, getLink } from "./server.js";
+import { startUpload, login, listFolder, fetchThumbs, getLink, trashFile } from "./server.js";
 import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } from "./resume.js";
 import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
 import { createStore } from "./planner/store.js";
@@ -65,6 +65,7 @@ const els = {
   filesLoginBtn: $("files-login-btn"),
   filesError: $("files-error"),
   filesHint: $("files-hint"),
+  filesStatus: $("files-status"),
   filesEmpty: $("files-empty"),
   filesList: $("files-list"),
   filesMore: $("files-more"),
@@ -297,6 +298,7 @@ const api = {
   thumbs: (token, files, size) =>
     fetchThumbs({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, files, size }),
   link: (token, file) => getLink({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
+  trash: (token, file) => trashFile({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
 };
 
 const storage = {
@@ -325,6 +327,32 @@ const storage = {
 
 const browser = createBrowser({ api, storage, onChange: () => renderFiles() });
 const pendingLinks = new Set();
+const pendingTrash = new Set();
+
+// --- swipe rows (LINE style: slide left to show ซ่อน / ลบ) ----------------
+const SWIPE_MIN = 10; // px a drag needs before it counts as horizontal
+const SWIPE_OPEN = 40; // px of slide that leaves the row open
+let openRow = null; // the open row's controls, one at a time
+
+function closeOpenRow() {
+  if (openRow) openRow.close();
+}
+
+// A tap outside the open row closes it; so does any scroll of the screen.
+document.addEventListener(
+  "pointerdown",
+  (event) => {
+    if (openRow && !openRow.li.contains(event.target)) openRow.close();
+  },
+  true,
+);
+window.addEventListener("scroll", () => closeOpenRow(), { passive: true, capture: true });
+// One window-level pointerup keeps a drag that ends outside the row from
+// sticking; each row sets the slot while it is the one being dragged.
+let windowUp = null;
+window.addEventListener("pointerup", () => {
+  if (windowUp) windowUp();
+});
 let filesStarted = false;
 let uiReady = false;
 let lastItems = null;
@@ -415,19 +443,166 @@ function closePreview() {
   document.body.classList.remove("previewing");
 }
 
+function requestTrash(item, button) {
+  if (pendingTrash.has(item.id)) return;
+  const yes = window.confirm(
+    'ย้าย "' + item.name + '" ไปถังขยะของ Drive ใช่ไหม? กู้คืนได้ภายใน 30 วัน',
+  );
+  if (!yes) return;
+  pendingTrash.add(item.id);
+  button.disabled = true;
+  els.filesStatus.hidden = true;
+  browser.trash(item).then((gone) => {
+    pendingTrash.delete(item.id);
+    if (!gone) return;
+    els.filesStatus.textContent = "ย้ายไปถังขยะแล้ว";
+    els.filesStatus.hidden = false;
+  });
+}
+
+function actionButton(className, label, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = className;
+  btn.textContent = label;
+  btn.addEventListener("click", () => onClick(btn));
+  return btn;
+}
+
+function hideButton(item) {
+  const hidden = browser.isHidden(item.id);
+  return actionButton("fitem-act-hide", hidden ? "เลิกซ่อน" : "ซ่อน", () => {
+    if (hidden) browser.unhide(item.id);
+    else browser.hide(item.id);
+  });
+}
+
+function deleteButton(item) {
+  const btn = actionButton("fitem-act-del", "ลบ", (node) => requestTrash(item, node));
+  btn.disabled = pendingTrash.has(item.id);
+  return btn;
+}
+
+// The drag: pointer events on the body only, so the action buttons stay
+// tappable. A vertical start lets the page scroll (touch-action pan-y).
+function wireSwipe(li, body, actions) {
+  let startX = 0;
+  let startY = 0;
+  let pos = 0;
+  let down = false;
+  let horizontal = false;
+  let dragged = false;
+
+  const offset = () => actions.getBoundingClientRect().width + 4;
+
+  const apply = (value) => {
+    pos = value;
+    body.style.transform = value > 0 ? "translateX(-" + value + "px)" : "";
+  };
+
+  const inst = {
+    li,
+    close() {
+      li.classList.remove("open");
+      body.classList.remove("dragging");
+      apply(0);
+      if (openRow === inst) openRow = null;
+    },
+  };
+
+  const onMove = (event) => {
+    if (!down) return;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (!horizontal) {
+      if (Math.abs(dy) > SWIPE_MIN && Math.abs(dy) >= Math.abs(dx)) {
+        down = false; // the page scrolls
+        return;
+      }
+      if (Math.abs(dx) <= SWIPE_MIN || Math.abs(dx) <= Math.abs(dy)) return;
+      horizontal = true;
+      body.classList.add("dragging");
+    }
+    if (Math.abs(dx) > SWIPE_MIN) dragged = true;
+    const limit = offset();
+    let next = (li.classList.contains("open") ? limit : 0) - dx;
+    if (next < 0) next = 0;
+    if (next > limit) next = limit;
+    apply(next);
+    event.preventDefault();
+  };
+
+  const onUp = () => {
+    if (!down) return;
+    down = false;
+    if (!horizontal) return;
+    horizontal = false;
+    body.classList.remove("dragging");
+    if (pos > SWIPE_OPEN) {
+      if (openRow && openRow !== inst) openRow.close();
+      li.classList.add("open");
+      openRow = inst;
+      apply(offset());
+    } else {
+      inst.close();
+    }
+  };
+
+  body.addEventListener("pointerdown", (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    down = true;
+    horizontal = false;
+    dragged = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    windowUp = onUp;
+  });
+  body.addEventListener("pointermove", onMove);
+  body.addEventListener("pointerup", onUp);
+  body.addEventListener("pointercancel", onUp);
+
+  // Capture phase: a drag eats the click; a tap on an open row closes it
+  // instead of opening the file. Taps on the action buttons pass through.
+  li.addEventListener(
+    "click",
+    (event) => {
+      if (dragged) {
+        dragged = false;
+        event.stopPropagation();
+        event.preventDefault();
+        return;
+      }
+      if (actions.contains(event.target)) return;
+      if (li.classList.contains("open")) {
+        event.stopPropagation();
+        inst.close();
+      }
+    },
+    true,
+  );
+}
+
 function buildRow(item) {
   const li = document.createElement("li");
-  li.className = "fitem";
+  li.className = "fitem swipe";
   li.dataset.id = item.id;
+  const actions = document.createElement("div");
+  actions.className = "fitem-actions";
+  const body = document.createElement("div");
+  body.className = "fitem-body";
+  li.append(actions, body);
+  wireSwipe(li, body, actions);
+  actions.append(hideButton(item));
   if (item.kind === "folder") {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.className = "fitem-open";
     openBtn.textContent = item.name;
     openBtn.addEventListener("click", () => browser.open(item));
-    li.append(openBtn);
+    body.append(openBtn);
     return li;
   }
+  actions.append(deleteButton(item));
   const thumb = browser.state.thumbs.get(item.id);
   if (typeof thumb === "string" && thumb.startsWith("data:image/")) {
     const img = document.createElement("img");
@@ -446,12 +621,12 @@ function buildRow(item) {
       openBtn.append(play);
     }
     openBtn.addEventListener("click", () => openPreview(item));
-    li.append(openBtn);
+    body.append(openBtn);
   } else {
     const icon = document.createElement("span");
     icon.className = "fitem-icon";
     icon.dataset.kind = fileKind(item.mimeType);
-    li.append(icon);
+    body.append(icon);
   }
   const name = document.createElement("span");
   name.className = "fitem-name";
@@ -459,7 +634,7 @@ function buildRow(item) {
   const size = document.createElement("span");
   size.className = "fitem-size";
   size.textContent = browseSize(item.size);
-  li.append(name, size);
+  body.append(name, size);
 
   const link = browser.state.links.get(item.id);
   const url = link ? googleUrl(link.url) : "";
@@ -470,7 +645,7 @@ function buildRow(item) {
     a.target = "_blank";
     a.rel = "noopener";
     a.textContent = "แตะเพื่อบันทึก";
-    li.append(a);
+    body.append(a);
   } else {
     const get = document.createElement("button");
     get.type = "button";
@@ -478,8 +653,21 @@ function buildRow(item) {
     get.textContent = "โหลด";
     get.disabled = pendingLinks.has(item.id);
     get.addEventListener("click", () => requestLink(item));
-    li.append(get);
+    body.append(get);
   }
+  return li;
+}
+
+function buildToggle(hidden) {
+  const li = document.createElement("li");
+  li.className = "fitem-toggle";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = browser.state.showHidden
+    ? "ซ่อนไฟล์ที่ซ่อนไว้"
+    : "แสดงไฟล์ที่ซ่อน (" + hidden + ")";
+  btn.addEventListener("click", () => browser.toggleShowHidden());
+  li.append(btn);
   return li;
 }
 
@@ -496,10 +684,19 @@ function renderFiles() {
   els.filesPath.textContent = "อัปจากมือถือ" + s.stack.map((entry) => " / " + entry.name).join("");
   els.filesError.textContent = s.error ? errorText(s.error) : "";
   els.filesError.hidden = !s.error;
-  els.filesEmpty.hidden = onLogin || s.items.length > 0;
 
   while (els.filesList.firstChild) els.filesList.removeChild(els.filesList.firstChild);
-  for (const item of s.items) els.filesList.append(buildRow(item));
+  openRow = null;
+  let shown = 0;
+  for (const item of s.items) {
+    if (!s.showHidden && browser.isHidden(item.id)) continue;
+    els.filesList.append(buildRow(item));
+    shown += 1;
+  }
+  const hidden = onLogin ? 0 : browser.hiddenCount();
+  const toggle = !onLogin && (hidden > 0 || s.showHidden);
+  if (toggle) els.filesList.append(buildToggle(hidden));
+  els.filesEmpty.hidden = onLogin || shown > 0 || toggle;
 
   if (s.items !== lastItems) {
     lastItems = s.items;

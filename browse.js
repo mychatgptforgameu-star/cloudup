@@ -5,6 +5,8 @@
 export const TOKEN_KEY = "cloudup.token";
 export const LISTS_KEY = "cloudup.lists";
 export const THUMBS_KEY = "cloudup.thumbs";
+export const HIDDEN_KEY = "cloudup.hidden.v1";
+export const MAX_HIDDEN = 2000;
 export const MAX_LIST_CACHE = 30;
 export const MAX_THUMB_CACHE = 200;
 export const THUMB_CACHE_MAX_CHARS = 60000;
@@ -60,7 +62,8 @@ export function fileKind(mime) {
 
 /**
  * Build the files-screen model.
- * `api` = { login(password), list(token, folder, pageToken), thumbs(token, files, size), link(token, file) };
+ * `api` = { login(password), list(token, folder, pageToken), thumbs(token, files, size),
+ * link(token, file), trash(token, file) };
  * promises of the server's JSON; a rejection means a network failure.
  * `storage` = { getItem, setItem, removeItem } (localStorage shaped).
  * `onChange` runs after every state change.
@@ -83,6 +86,7 @@ export function createBrowser({
     nextPageToken: null,
     thumbs: new Map(),
     links: new Map(),
+    showHidden: false,
   };
 
   // Large previews, per file id, for this page session. A pending request is
@@ -184,6 +188,56 @@ export function createBrowser({
     writeMap(LISTS_KEY, map);
   }
 
+  // --- hidden rows (this phone only) ---------------------------------------
+  // An id list under its own key; it survives a login and applies to every
+  // folder, so the screen filters with isHidden() instead of a folder list.
+  function readHidden() {
+    try {
+      const raw = storage.getItem(HIDDEN_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeHidden(ids) {
+    try {
+      storage.setItem(HIDDEN_KEY, JSON.stringify(ids.slice(-MAX_HIDDEN)));
+    } catch {
+      /* storage may be blocked */
+    }
+  }
+
+  function isHidden(id) {
+    return readHidden().includes(id);
+  }
+
+  function hide(id) {
+    const ids = readHidden();
+    if (ids.includes(id)) return;
+    ids.push(id);
+    writeHidden(ids);
+    tick();
+  }
+
+  function unhide(id) {
+    const ids = readHidden().filter((entry) => entry !== id);
+    writeHidden(ids);
+    tick();
+  }
+
+  /** Hidden rows among the current items only. */
+  function hiddenCount() {
+    const ids = new Set(readHidden());
+    return state.items.reduce((n, item) => n + (item && ids.has(item.id) ? 1 : 0), 0);
+  }
+
+  function toggleShowHidden() {
+    state.showHidden = !state.showHidden;
+    tick();
+  }
+
   function cacheThumbs(values) {
     const map = readMap(THUMBS_KEY);
     let any = false;
@@ -224,6 +278,7 @@ export function createBrowser({
     state.nextPageToken = null;
     state.thumbs = new Map();
     state.links = new Map();
+    state.showHidden = false;
   }
 
   function failAuth() {
@@ -539,6 +594,33 @@ export function createBrowser({
     tick();
   }
 
+  /** Move one file to the Drive trash. True when it left the list. */
+  async function trash(item) {
+    state.error = null;
+    let answer;
+    try {
+      answer = await api.trash(token, { id: item.id, t: item.t });
+    } catch {
+      state.error = "network";
+      tick();
+      return false;
+    }
+    if (!answer || answer.ok === false) {
+      if (answer && answer.error === "auth") {
+        failAuth();
+        return false;
+      }
+      state.error = (answer && answer.error) || "server";
+      tick();
+      return false;
+    }
+    state.items = state.items.filter((entry) => entry.id !== item.id);
+    state.links.delete(item.id);
+    dropCachedList(folderKey(topFolder()));
+    tick();
+    return true;
+  }
+
   function logout() {
     token = null;
     seq += 1;
@@ -555,5 +637,22 @@ export function createBrowser({
     tick();
   }
 
-  return { state, start, login, open, up, more, loadThumbs, preview, getLink, logout };
+  return {
+    state,
+    start,
+    login,
+    open,
+    up,
+    more,
+    loadThumbs,
+    preview,
+    getLink,
+    trash,
+    isHidden,
+    hide,
+    unhide,
+    hiddenCount,
+    toggleShowHidden,
+    logout,
+  };
 }

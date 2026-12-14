@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { startUpload } from "../server.js";
+import { startUpload, trashFile } from "../server.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
 const SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=U1";
@@ -79,4 +79,41 @@ test("0-byte size and empty sender are sent as given", async () => {
   const body = JSON.parse(fetchFn.calls[0].options.body);
   assert.equal(body.size, 0);
   assert.equal(body.sender, "");
+});
+
+const trashArgs = (fetchFn, extra = {}) => ({
+  endpoint: ENDPOINT,
+  fetchFn,
+  token: "v1.9999999999999." + "a".repeat(64),
+  file: { id: "F1", t: "t1" },
+  ...extra,
+});
+
+test("trashFile posts the trash body and resolves the JSON", async () => {
+  const fetchFn = recorder(() => json({ ok: true, id: "F1" }));
+  const data = await trashFile(trashArgs(fetchFn));
+  assert.equal(data.ok, true);
+  assert.equal(fetchFn.calls.length, 1);
+  const call = fetchFn.calls[0];
+  assert.equal(call.url, ENDPOINT);
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.options.headers["Content-Type"], "text/plain;charset=utf-8");
+  assert.equal(call.options.redirect, "follow");
+  assert.deepEqual(JSON.parse(call.options.body), { action: "trash", token: trashArgs(fetchFn).token, id: "F1", t: "t1" });
+});
+
+test("trashFile resolves an ok:false answer instead of throwing", async () => {
+  const fetchFn = recorder(() => json({ ok: false, error: "not_found" }));
+  const data = await trashFile(trashArgs(fetchFn));
+  assert.deepEqual(data, { ok: false, error: "not_found" });
+});
+
+test("trashFile throws trash:http_<status> on a non-2xx", async () => {
+  const fetchFn = recorder(() => new Response("", { status: 500 }));
+  await assert.rejects(trashFile(trashArgs(fetchFn)), /^Error: trash:http_500$/);
+});
+
+test("trashFile throws trash:bad_response on bad JSON", async () => {
+  const fetchFn = recorder(() => new Response("<html>", { status: 200 }));
+  await assert.rejects(trashFile(trashArgs(fetchFn)), /trash:bad_response/);
 });

@@ -103,6 +103,9 @@ function doPost(e) {
     if (body.action === "link") {
       return handleLink_(body);
     }
+    if (body.action === "trash") {
+      return handleTrash_(body);
+    }
     return jsonOut({ ok: false, error: "bad_action" });
   } catch (err) {
     console.error(err);
@@ -673,6 +676,66 @@ function handleLink_(body) {
     size: sizeNum,
     expiresAt: expiresAt
   });
+}
+
+/** C5: move one file to the Drive trash (recoverable for 30 days). */
+function handleTrash_(body) {
+  const secret = secret_();
+  if (!secret) {
+    return jsonOut({ ok: false, error: "not_configured" });
+  }
+  if (!tokenOk_(secret, body.token)) {
+    return jsonOut({ ok: false, error: "auth" });
+  }
+  const id = body.id;
+  if (typeof id !== "string" || !ID_RE.test(id)) {
+    return jsonOut({ ok: false, error: "bad_id" });
+  }
+  if (!ticketOk_(secret, id, body.t)) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+
+  const enc = encodeURIComponent;
+  const res = driveGet_(DRIVE_API + "/files/" + enc(id) + "?fields=" +
+    enc("id,mimeType,trashed"));
+  const status = res.getResponseCode();
+  if (status === 404) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+  if (status !== 200) {
+    return jsonOut({ ok: false, error: "drive_" + status });
+  }
+  let data;
+  try {
+    data = JSON.parse(res.getContentText() || "{}");
+  } catch (err) {
+    data = {};
+  }
+  if (!data || data.trashed === true || data.mimeType === FOLDER_MIME) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+
+  const pres = UrlFetchApp.fetch(DRIVE_API + "/files/" + enc(id), {
+    method: "patch",
+    contentType: "application/json",
+    payload: JSON.stringify({ trashed: true }),
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  const ps = pres.getResponseCode();
+  if (ps === 404) {
+    return jsonOut({ ok: false, error: "not_found" });
+  }
+  if (ps !== 200) {
+    return jsonOut({ ok: false, error: "drive_" + ps });
+  }
+
+  try {
+    PropertiesService.getScriptProperties().deleteProperty(SHARE_PREFIX + id);
+  } catch (err) {
+    console.error(err);
+  }
+  return jsonOut({ ok: true, id: id });
 }
 
 /** True when a ledger value is due: non-numeric counts as due, like an empty one. */

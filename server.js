@@ -86,3 +86,8 @@ export async function fetchThumbs({ endpoint, fetchFn, token, files, size }) {
 export async function getLink({ endpoint, fetchFn, token, file }) {
   return post({ endpoint, fetchFn, body: { action: "link", token, id: file.id, t: file.t }, tag: "link" });
 }
+
+/** Move one file to the Drive trash (recoverable). `file` is `{id, t}`. */
+export async function trashFile({ endpoint, fetchFn, token, file }) {
+  return post({ endpoint, fetchFn, body: { action: "trash", token, id: file.id, t: file.t }, tag: "trash" });
+}

@@ -42,9 +42,13 @@ function setup(prelude = SECRET_LINE) {
   const props = new Map();
   const propWrites = [];
   const fileRoutes = new Map();
+  const patchRoutes = new Map();
+  const patchLog = [];
   const thumbRoutes = new Map();
   const permLog = [];
   const state = {
+    patchThrows: false,
+    propDelThrows: false,
     lockThrows: false,
     createThrows: false,
     respond: null,
@@ -122,6 +126,19 @@ function setup(prelude = SECRET_LINE) {
             });
             return resOf(state.permStatus, { id: "anyonePerm1", type: "anyone" });
           }
+          const patchM = /\/files\/([^/?]+)$/.exec(url);
+          if (patchM && method === "patch") {
+            const fileId = decodeURIComponent(patchM[1]);
+            patchLog.push({
+              id: fileId,
+              payload: opts && opts.payload,
+              contentType: opts && opts.contentType,
+              headers: (opts && opts.headers) || {}
+            });
+            if (state.patchThrows) throw new Error("patch failed");
+            const entry = patchRoutes.get(fileId) || { status: 200, body: { id: fileId, trashed: true } };
+            return resOf(entry.status, entry.body);
+          }
           const fileM = /\/files\/([^/?]+)\?/.exec(url);
           if (fileM) {
             const entry = fileRoutes.get(decodeURIComponent(fileM[1])) || { status: 404, body: {} };
@@ -174,7 +191,10 @@ function setup(prelude = SECRET_LINE) {
           props.set(k, String(v));
           propWrites.push({ key: k, value: String(v) });
         },
-        deleteProperty: (k) => props.delete(k),
+        deleteProperty: (k) => {
+          if (state.propDelThrows) throw new Error("props failed");
+          props.delete(k);
+        },
         getProperties: () => {
           if (state.propGetsThrow) throw new Error("props failed");
           return Object.fromEntries(props);
@@ -297,6 +317,14 @@ function setup(prelude = SECRET_LINE) {
     return post({ action: "link", token: token(), id, t });
   }
 
+  function postTrash(id, t) {
+    return post({ action: "trash", token: token(), id, t });
+  }
+
+  function patchStatus(id, status, body = {}) {
+    patchRoutes.set(id, { status, body });
+  }
+
   return {
     ctx: sandbox,
     hash,
@@ -321,9 +349,13 @@ function setup(prelude = SECRET_LINE) {
     permLog,
     fileOf,
     fileStatus,
+    patchRoutes,
+    patchLog,
     thumb,
     postThumbs,
-    postLink
+    postLink,
+    postTrash,
+    patchStatus
   };
 }
 
@@ -1046,6 +1078,108 @@ test("K9 a throwing permission POST is server and releases the lock once", () =>
   h.state.permThrows = true;
   assert.deepEqual(h.postLink(id, ticketOf(id)).body, { ok: false, error: "server" });
   assert.equal(h.lock.released, 1);
+});
+
+// --- trash (A2) ---
+
+test("T1 a file is trashed with a PATCH, its ledger entry goes and ok comes back", () => {
+  const h = setup();
+  const id = "FILE000030";
+  h.fileOf(id);
+  h.props.set("sh_" + id, String(NOW + 5000));
+  const r = h.postTrash(id, ticketOf(id));
+  assert.deepEqual(r.body, { ok: true, id });
+  assert.equal(h.patchLog.length, 1);
+  assert.equal(h.patchLog[0].id, id);
+  assert.equal(h.patchLog[0].payload, '{"trashed":true}');
+  assert.equal(h.patchLog[0].contentType, "application/json");
+  assert.equal(h.patchLog[0].headers.Authorization, BEARER);
+  assert.ok(h.fetchCalls.some((c) => c.url.indexOf("/files/" + id + "?fields=") !== -1));
+  assert.equal(h.props.has("sh_" + id), false);
+});
+
+test("T2 a missing secret is not_configured, a bad token is auth, both with no fetch", () => {
+  const h = setup("");
+  assert.deepEqual(
+    h.post({ action: "trash", token: "x", id: "FILE000031", t: "t" }).body,
+    { ok: false, error: "not_configured" }
+  );
+  const h2 = setup();
+  assert.deepEqual(
+    h2.post({ action: "trash", token: "v1.9999999999999." + "a".repeat(64), id: "FILE000031", t: "t" }).body,
+    { ok: false, error: "auth" }
+  );
+  assert.equal(h.fetchCalls.length + h2.fetchCalls.length, 0);
+});
+
+test("T3 a bad ticket is not_found and a bad id is bad_id, no fetch and no PATCH", () => {
+  const h = setup();
+  const id = "FILE000032";
+  h.fileOf(id);
+  const before = h.fetchCalls.length;
+  assert.deepEqual(h.postTrash(id, "0".repeat(32)).body, { ok: false, error: "not_found" });
+  assert.equal(h.fetchCalls.length, before);
+  assert.deepEqual(h.post({ action: "trash", token: h.token(), id: "../x", t: "t" }).body,
+    { ok: false, error: "bad_id" });
+  assert.equal(h.patchLog.length, 0);
+});
+
+test("T4 a folder, an already trashed file and a Drive 404 are not_found with no PATCH", () => {
+  const h = setup();
+  const folder = "FILE000033";
+  const trashed = "FILE000034";
+  const gone = "FILE000035";
+  h.fileOf(folder, { mimeType: FOLDER_MIME });
+  h.fileOf(trashed, { trashed: true });
+  h.fileStatus(gone, 404, {});
+  for (const id of [folder, trashed, gone]) {
+    assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "not_found" });
+  }
+  assert.equal(h.patchLog.length, 0);
+});
+
+test("T5 a Drive 500 on the PATCH is drive_500 and keeps the ledger entry", () => {
+  const h = setup();
+  const id = "FILE000036";
+  h.fileOf(id);
+  h.props.set("sh_" + id, String(NOW + 5000));
+  h.patchStatus(id, 500);
+  assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "drive_500" });
+  assert.equal(h.props.get("sh_" + id), String(NOW + 5000));
+});
+
+test("T6 a 404 on the PATCH is not_found", () => {
+  const h = setup();
+  const id = "FILE000037";
+  h.fileOf(id);
+  h.patchStatus(id, 404);
+  assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "not_found" });
+});
+
+test("T7 a non-200 file GET is drive_<status> with no PATCH", () => {
+  const h = setup();
+  const id = "FILE000038";
+  h.fileStatus(id, 403, {});
+  assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "drive_403" });
+  assert.equal(h.patchLog.length, 0);
+});
+
+test("T8 a throwing PATCH is server and still answers its answer", () => {
+  const h = setup();
+  const id = "FILE000039";
+  h.fileOf(id);
+  h.state.patchThrows = true;
+  assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: false, error: "server" });
+});
+
+test("T9 a failing property delete still answers ok", () => {
+  const h = setup();
+  const id = "FILE000040";
+  h.fileOf(id);
+  h.props.set("sh_" + id, String(NOW + 5000));
+  h.state.propDelThrows = true;
+  assert.deepEqual(h.postTrash(id, ticketOf(id)).body, { ok: true, id });
+  assert.equal(h.consoleErrors.length, 1);
 });
 
 // --- share sweep (A2) ---

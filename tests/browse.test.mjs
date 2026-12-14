@@ -32,7 +32,7 @@ function fakeStorage(initial = {}) {
 }
 
 function fakeApi(over = {}) {
-  const calls = { login: [], list: [], thumbs: [], link: [] };
+  const calls = { login: [], list: [], thumbs: [], link: [], trash: [] };
   const api = {
     login: async (password) => {
       calls.login.push([password]);
@@ -49,6 +49,10 @@ function fakeApi(over = {}) {
     link: async (token, file) => {
       calls.link.push([token, file]);
       return { ok: true, url: "https://x/y", name: "a", size: 1, expiresAt: null };
+    },
+    trash: async (token, file) => {
+      calls.trash.push([token, file]);
+      return { ok: true, id: file.id };
     },
     ...over,
   };
@@ -375,6 +379,167 @@ test("M13 not_found shows the error and stores no link", async () => {
   await browser.getLink({ id: "A", t: "ta" });
   assert.equal(browser.state.error, "not_found");
   assert.equal(browser.state.links.size, 0);
+});
+
+test("M34 trash asks with id and t, drops the row and the folder's cached list", async () => {
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      if (folder) return answer({ items: [fileItem("KEEP")] });
+      return answer({ items: [fileItem("A"), fileItem("B")] });
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  await browser.open({ id: "F", t: "tf", name: "F" });
+  assert.deepEqual(api.calls.trash.length, 0);
+  const ok = await browser.trash({ id: "KEEP", t: "tKEEP" });
+  assert.equal(ok, true);
+  assert.deepEqual(api.calls.trash, [[TOKEN, { id: "KEEP", t: "tKEEP" }]]);
+  assert.deepEqual(browser.state.items.map((i) => i.id), []);
+  const maps = JSON.parse(storage.map.get(LISTS_KEY));
+  assert.equal(Object.prototype.hasOwnProperty.call(maps, "F"), false, "the folder cache is dropped");
+  assert.equal(Object.prototype.hasOwnProperty.call(maps, ""), true, "the root cache stays");
+  assert.equal(browser.state.error, null);
+});
+
+test("M35 a trashed file leaves state.items and its thumb link slid away with it", async () => {
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("A"), fileItem("B")] });
+    },
+    link: async () => ({ ok: true, url: "https://x/y", name: "A", size: 1, expiresAt: null }),
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.getLink({ id: "A", t: "tA" });
+  assert.equal(browser.state.links.has("A"), true);
+  await browser.trash({ id: "A", t: "tA" });
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["B"]);
+  assert.equal(browser.state.links.has("A"), false);
+});
+
+test("M36 trash answers: not_found keeps the row and shows the error, network too", async () => {
+  const reply = { ok: false, error: "not_found" };
+  let boom = false;
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("A")] });
+    },
+    trash: async () => {
+      if (boom) throw new Error("offline");
+      return reply;
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.trash({ id: "A", t: "tA" }), false);
+  assert.equal(browser.state.error, "not_found");
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A"]);
+  boom = true;
+  assert.equal(await browser.trash({ id: "A", t: "tA" }), false);
+  assert.equal(browser.state.error, "network");
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A"]);
+});
+
+test("M37 an auth answer on trash logs out and answers false", async () => {
+  const api = fakeApi({ trash: async () => ({ ok: false, error: "auth" }) });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.trash({ id: "A", t: "tA" }), false);
+  assert.equal(browser.state.view, "login");
+  assert.equal(browser.state.error, "auth");
+});
+
+// --- Z: hidden rows (this phone only) -------------------------------------
+
+test("Z1 hide, isHidden, unhide round-trip under cloudup.hidden.v1", () => {
+  const storage = fakeStorage();
+  const browser = browserFor(fakeApi(), storage);
+  assert.equal(browser.isHidden("A"), false);
+  browser.hide("A");
+  assert.equal(browser.isHidden("A"), true);
+  assert.deepEqual(JSON.parse(storage.map.get("cloudup.hidden.v1")), ["A"]);
+  browser.hide("A");
+  assert.deepEqual(JSON.parse(storage.map.get("cloudup.hidden.v1")), ["A"], "no duplicate");
+  browser.unhide("A");
+  assert.equal(browser.isHidden("A"), false);
+  assert.deepEqual(JSON.parse(storage.map.get("cloudup.hidden.v1")), []);
+  browser.unhide("NOPE");
+  assert.deepEqual(JSON.parse(storage.map.get("cloudup.hidden.v1")), []);
+});
+
+test("Z2 hide and unhide tick, and a tick is what re-renders the list", () => {
+  const browser = browserFor(fakeApi(), fakeStorage());
+  const before = browser.changes();
+  browser.hide("A");
+  browser.unhide("A");
+  assert.equal(browser.changes(), before + 2);
+});
+
+test("Z3 hidden ids of other folders stay hidden; hiddenCount counts current items", async () => {
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("A"), fileItem("B")] });
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN, "cloudup.hidden.v1": JSON.stringify(["A", "OTHER"]) }));
+  await browser.start();
+  assert.equal(browser.isHidden("OTHER"), true);
+  assert.equal(browser.hiddenCount(), 1);
+});
+
+test("Z4 showHidden toggles and a navigation resets it", async () => {
+  const api = fakeApi({
+    list: async (token, folder) => {
+      api.calls.list.push([token, folder]);
+      return answer({ items: [fileItem("F", { kind: "folder", mimeType: FOLDER_MIME })] });
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(browser.state.showHidden, false);
+  browser.toggleShowHidden();
+  assert.equal(browser.state.showHidden, true);
+  browser.toggleShowHidden();
+  assert.equal(browser.state.showHidden, false);
+  browser.toggleShowHidden();
+  await browser.open({ id: "F", t: "tF", name: "F" });
+  assert.equal(browser.state.showHidden, false);
+});
+
+test("Z5 the hidden map keeps at most 2000 ids, oldest out, and bad storage reads empty", () => {
+  const storage = fakeStorage();
+  const browser = browserFor(fakeApi(), storage);
+  const many = Array.from({ length: 2005 }, (_, i) => "id" + i);
+  storage.map.set("cloudup.hidden.v1", JSON.stringify(many));
+  browser.hide("new");
+  const stored = JSON.parse(storage.map.get("cloudup.hidden.v1"));
+  assert.equal(stored.length, 2000);
+  assert.equal(stored[stored.length - 1], "new");
+  assert.equal(stored.includes("id0"), false);
+
+  storage.map.set("cloudup.hidden.v1", "{not json");
+  assert.equal(browser.isHidden("x"), false);
+  storage.map.set("cloudup.hidden.v1", JSON.stringify({ a: 1 }));
+  assert.equal(browser.isHidden("x"), false);
+  storage.map.set("cloudup.hidden.v1", JSON.stringify(["x", 5]));
+  assert.equal(browser.isHidden("x"), true);
+  assert.equal(browser.hiddenCount(), 0);
+});
+
+test("Z6 a storage setItem that throws still hides for the readable side", () => {
+  const storage = fakeStorage();
+  const browser = browserFor(fakeApi(), storage);
+  storage.setItem = () => {
+    throw new Error("quota");
+  };
+  browser.hide("A");
+  assert.equal(browser.isHidden("A"), false, "nothing could be stored");
 });
 
 test("M14 an older folder answer does not replace the newer one", async () => {
