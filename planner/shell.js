@@ -444,7 +444,6 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     const pill = uploadPill();
     if (pill) page.appendChild(pill);
     page.appendChild(petHero());
-    page.appendChild(h("h1", { class: "ps-heading" }, "เลือกเทมเพลตที่คุณชอบ"));
     for (const group of planGroups(features)) {
       page.appendChild(
         h(
