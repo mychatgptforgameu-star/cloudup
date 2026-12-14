@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-14 13:30 (session b46947)
+Updated: 2026-12-14 13:50 (session b46947)
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
@@ -26,6 +26,7 @@ Updated: 2026-12-14 13:30 (session b46947)
 ## Owner's dogs in the app DONE (12-14, commit 9778bf4, sw v25)
 - 12-14 13:15: plan-page heading "เลือกเทมเพลตที่คุณชอบ" removed on owner ask (ffdf0f1, sw v26, live); `.ps-heading` CSS deleted.
 - 12-14 13:30: upload-page dogs+bunny backdrop removed on owner ask (e5e0c46, sw v27, live): `style.css` rule gone, `bg-dogs.webp` out of sw SHELL (file kept, unused). Upload/files pages now plain.
+- 12-14 13:50: meadow strip (all planner routes, `style.css` ::before) now `planner/art/meadow-pets.webp`: Higgsfield edit removed felt puppies from our meadow (raw `D:\work\_data\cloudup-art\raw\meadow-nodogs-b.png`), duo photo sticker composited locally by `tools/meadow_pets.py b 220 290 0.48 560` (6333d80, sw v28, live). Old `meadow.webp` unused. Felt sleeping puppy still in notes empty state (`empty.webp`).
 - มีโซ = left long-haired Maltese, ซาราง = right fluffy bichon (assumed from photo order). Photos local only `D:\work\_data\cloudup-art\photos\`; cutter `D:\work\_data\cloudup-art\tools\pets.py` (vertical split; flood_split abandoned: ate faces).
 - Plan page greeting card `planner/shell.js` petHero() (time-of-day hello, alternates `pet-duo`/`pet-duo-hat` daily, name pills), CSS `.ps-pets*` end of `planner/shell.css`. Diary stickers miso, sarang, pets, pets-hat first in `planner/features/diary-const.js` STICKERS.
 
