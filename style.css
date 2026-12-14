@@ -41,7 +41,7 @@ body {
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
-/* backdrop: every planner route shows the felt meadow behind the tab bar;
+/* backdrop: every planner route shows the felt meadow with the owner's dogs (Miso, Sarang) behind the tab bar;
    upload and files stay plain (owner 12-14 asked the dog backdrop removed) */
 body[data-route]:not([data-route="upload"]):not([data-route="files"])::before {
   content: "";
@@ -52,7 +52,7 @@ body[data-route]:not([data-route="upload"]):not([data-route="files"])::before {
   max-width: 520px;
   margin-inline: auto;
   height: 140px;
-  background: url("./planner/art/meadow.webp") center bottom / 100% auto no-repeat;
+  background: url("./planner/art/meadow-pets.webp") center bottom / 100% auto no-repeat;
   pointer-events: none;
   z-index: 0;
 }
