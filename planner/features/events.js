@@ -308,7 +308,7 @@ export const feature = {
             ? h(
                 "div",
                 { class: "p-empty" },
-                ctx.art("empty", "📅", ""),
+                ctx.art("empty-pets", "📅", ""),
                 h("p", { class: "p-sub" }, "ยังไม่มีนัดหมาย แตะด้านล่างเพื่อเพิ่ม")
               )
             : own.length === 0

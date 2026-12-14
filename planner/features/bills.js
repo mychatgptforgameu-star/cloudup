@@ -246,7 +246,7 @@ export const feature = {
           h(
             "div",
             { class: "p-empty" },
-            ctx.art("empty", "🧾", "pf-empty-art"),
+            ctx.art("empty-pets", "🧾", "pf-empty-art"),
             h("p", { class: "pf-empty-hint" }, "ยังไม่มีบิล เริ่มเพิ่มบิลแรกของเดือนได้เลย"),
             h("button", { class: "p-btn primary", type: "button", onclick: () => openBillSheet(ctx, null) }, "+ เพิ่มบิล"),
           ),

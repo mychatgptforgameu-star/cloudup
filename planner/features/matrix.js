@@ -214,7 +214,7 @@ export const feature = {
           h(
             "div",
             { class: "p-empty" },
-            ctx.art("empty", "🎯", "mx-empty-art"),
+            ctx.art("empty-pets", "🎯", "mx-empty-art"),
             h("p", { class: "mx-empty-hint" }, "ยังไม่มีงาน — เพิ่มงานชิ้นแรกของคุณ แล้วจัดลงช่องให้ตรงกับความสำคัญ"),
             h("button", { class: "p-btn primary", type: "button", onclick: () => openAdd(ctx, 1) }, "+ เพิ่มงาน"),
           ),

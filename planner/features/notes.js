@@ -229,7 +229,7 @@ export const feature = {
       return h(
         "div",
         { class: "p-empty pf-notes-empty" },
-        ctx.art("empty", "📝", ""),
+        ctx.art("empty-pets", "📝", ""),
         h("p", {}, "ยังไม่มีโน้ต จดอะไรสักหน่อยไหม"),
       );
     }

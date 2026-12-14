@@ -270,7 +270,7 @@ function mount(el, ctx) {
         h(
           "div",
           { class: "p-empty" },
-          ctx.art("empty", "🌱", ""),
+          ctx.art("empty-pets", "🌱", ""),
           h("p", null, "ยังไม่มีนิสัยเลย เริ่มสร้างนิสัยเล็กๆ ที่ทำได้ทุกวัน"),
           h("button", { class: "p-btn primary", type: "button", onclick: () => openSheet(null) }, "เพิ่มนิสัย"),
         ),

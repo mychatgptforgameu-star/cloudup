@@ -276,7 +276,7 @@ export const feature = {
           ctx.h(
             "div",
             { class: "p-empty" },
-            ctx.art("empty", "🗓️", ""),
+            ctx.art("empty-pets", "🗓️", ""),
             ctx.h("p", { class: "pf-weekly-hint" }, "ยังไม่มีแผนในสัปดาห์นี้"),
             ctx.h("button", { class: "p-btn primary", type: "button", onclick: () => addTo(week.start) }, "เพิ่มแผน")
           )

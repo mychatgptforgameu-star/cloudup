@@ -364,7 +364,7 @@ function mount(el, ctx) {
         h(
           "div",
           { class: "p-empty" },
-          ctx.art("empty", "📚", "pf-empty-art"),
+          ctx.art("empty-pets", "📚", "pf-empty-art"),
           h("p", null, "ยังไม่มีหนังสือ — เพิ่มเล่มแรกที่อยากอ่านเลย"),
           h("button", { class: "p-btn primary", type: "button", onclick: openAdd }, "เพิ่มหนังสือ"),
         ),

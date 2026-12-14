@@ -251,7 +251,7 @@ export const feature = {
           h(
             "div",
             { class: "p-empty" },
-            ctx.art("empty", "🐷", ""),
+            ctx.art("empty-pets", "🐷", ""),
             h("p", { class: "pf-hint" }, "ยังไม่มีเป้าหมายออมเงิน ตั้งเป้าหมายแรกกันเลย"),
           ),
         );
