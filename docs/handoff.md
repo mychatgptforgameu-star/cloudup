@@ -1,5 +1,8 @@
 # Handoff
-Updated: 2026-12-16 04:00 (session b46947)
+Updated: 2026-12-16 04:15 (session b46947)
+
+## DONE 2026-12-16 04:15: note colours 5->14 + felt-sticker icons (owner "ขอเปลี่ยนสี หลายๆสีได้และมีไอคอนน่ารักๆ"), 55b6a87, sw v39 live
+- `planner/features/notes.js` NOTE_COLORS (first 5 unchanged), NOTE_ICONS = diary-const STICKERS names, note field `icon`; editor top bar pf-ne-colorbtn / pf-ne-iconbtn toggle pf-ne-panel; card takes note colour. Probe `C:\Users\U\kimi-work\cloudup-live\noteiconprobe.mjs <base> <width> [shotDir]` 390/320 PASS.
 
 ## DONE 2026-12-16 04:00: full-screen note editor (owner screenshot "ให้มีช่องพิมข้อความเหมือนเขานะ"), de65eaf, sw v38 live
 - `planner/features/notes.js` openEditor (classes `pf-ne-*`, CSS `notes.css:96-205`): round back ←, title "หัวข้อ...", editorStamp date, white body card, colour dots, 🗑 for existing; leaving (back/Escape/unmount) saves, blank new dropped. Model: optional `title`, noteHeading, editorStamp. Quick-add sheet unchanged. Probe `C:\Users\U\kimi-work\cloudup-live\noteedprobe.mjs <base> <width> [shotDir]` 390/320 PASS.
