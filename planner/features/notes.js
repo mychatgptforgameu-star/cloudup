@@ -1,6 +1,6 @@
-// planner/features/notes.js — quick notes: colors, pin, search. Model pure; UI via ctx.sheet/ctx.confirm.
+// planner/features/notes.js — quick notes: colors, pin, search, full-screen editor. Model pure; UI via ctx.confirm.
 import { h } from "../dom.js";
-import { thaiDate, isoOf, uid } from "../util.js";
+import { thaiDate, isoOf, uid, TH_MONTHS_SHORT } from "../util.js";
 
 export const NOTE_COLORS = [
   { value: "#ffffff", label: "ขาว" },
@@ -10,6 +10,7 @@ export const NOTE_COLORS = [
   { value: "#e1f0fa", label: "ฟ้า" },
 ];
 const DEFAULT_COLOR = "#fff1c9";
+const MAX_TITLE = 120;
 const colorOk = (c) => NOTE_COLORS.some((x) => x.value === c);
 
 function empty() {
@@ -28,6 +29,7 @@ export function normalize(raw) {
     out.notes.push({
       id: item.id,
       text: item.text,
+      title: typeof item.title === "string" ? item.title.slice(0, MAX_TITLE) : "",
       color: colorOk(item.color) ? item.color : DEFAULT_COLOR,
       pinned: item.pinned === true,
       created: Number.isFinite(item.created) ? item.created : now,
@@ -37,14 +39,16 @@ export function normalize(raw) {
   return out;
 }
 
-// Blank text -> unchanged copy. New note is unpinned.
-export function addNote(data, { text, color } = {}, now = Date.now()) {
+// Blank title and text -> unchanged copy. New note is unpinned.
+export function addNote(data, { title, text, color } = {}, now = Date.now()) {
   const base = normalize(data);
+  const head = String(title ?? "").trim().slice(0, MAX_TITLE);
   const body = String(text ?? "").trim();
-  if (body === "") return base;
+  if (head === "" && body === "") return base;
   base.notes.push({
     id: uid(),
     text: body,
+    title: head,
     color: colorOk(color) ? color : DEFAULT_COLOR,
     pinned: false,
     created: now,
@@ -53,12 +57,16 @@ export function addNote(data, { text, color } = {}, now = Date.now()) {
   return base;
 }
 
-// patch: { text?, color?, pinned? }. Blank text keeps the old one; sets updated.
+// patch: { title?, text?, color?, pinned? }. Blank text keeps the old one unless a title is set; sets updated.
 export function editNote(data, id, patch = {}, now = Date.now()) {
   const base = normalize(data);
   const note = base.notes.find((n) => n.id === id);
   if (!note) return base;
-  if (patch && typeof patch.text === "string" && patch.text.trim() !== "") note.text = patch.text.trim();
+  if (patch && typeof patch.title === "string") note.title = patch.title.trim().slice(0, MAX_TITLE);
+  if (patch && typeof patch.text === "string") {
+    const body = patch.text.trim();
+    if (body !== "" || note.title !== "") note.text = body;
+  }
   if (patch && colorOk(patch.color)) note.color = patch.color;
   if (patch && typeof patch.pinned === "boolean") note.pinned = patch.pinned;
   note.updated = now;
@@ -78,12 +86,12 @@ export function togglePin(data, id) {
   return base;
 }
 
-// Case-insensitive text search; blank query -> every note (source order).
+// Case-insensitive title or text search; blank query -> every note (source order).
 export function search(data, query) {
   const base = normalize(data);
   const q = String(query ?? "").trim().toLowerCase();
   if (q === "") return base.notes;
-  return base.notes.filter((n) => n.text.toLowerCase().includes(q));
+  return base.notes.filter((n) => n.title.toLowerCase().includes(q) || n.text.toLowerCase().includes(q));
 }
 
 // Pinned first, then newest edit first. New array.
@@ -98,10 +106,17 @@ export function firstLine(text) {
   return line.length > 60 ? line.slice(0, 60) + "…" : line;
 }
 
+// Heading: trimmed title cut to 60 + "…", else the first line of the text.
+export function noteHeading(note) {
+  const title = note && typeof note.title === "string" ? note.title.trim() : "";
+  if (title !== "") return title.length > 60 ? title.slice(0, 60) + "…" : title;
+  return firstLine(note && note.text);
+}
+
 export function onDate(data, iso) {
   return normalize(data)
     .notes.filter((n) => isoOf(new Date(n.created)) === iso)
-    .map((n) => ({ text: "โน้ต: " + firstLine(n.text), done: false }));
+    .map((n) => ({ text: "โน้ต: " + noteHeading(n), done: false }));
 }
 
 function pad2(n) {
@@ -110,6 +125,11 @@ function pad2(n) {
 function stamp(ms) {
   const d = new Date(ms);
   return `${thaiDate(isoOf(d))} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+// "16 ธ.ค. 2569 00:14 น." — day, short Thai month, full Buddhist year, 24h time.
+export function editorStamp(ms) {
+  const d = new Date(ms);
+  return `${d.getDate()} ${TH_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear() + 543} ${pad2(d.getHours())}:${pad2(d.getMinutes())} น.`;
 }
 
 export const feature = {
@@ -140,9 +160,14 @@ export const feature = {
   mount(el, ctx) {
     let alive = true;
     let query = "";
+    let closeEditor = null;
     const read = () => feature.normalize(ctx.store.get("notes"));
+    const chrome = (opts) => {
+      if (typeof ctx.setChrome === "function") ctx.setChrome(opts);
+    };
 
     const root = h("div", { class: "pf-notes" });
+    const host = h("div", { class: "pf-notes-editor" });
     const searchInput = h("input", {
       class: "p-input pf-notes-search",
       type: "search",
@@ -161,7 +186,7 @@ export const feature = {
     );
     const grid = h("div", { class: "pf-notes-grid" });
     root.append(head, grid);
-    el.appendChild(root);
+    el.append(root, host);
 
     function scrollNow() {
       try {
@@ -180,7 +205,8 @@ export const feature = {
 
     function noteCard(note) {
       const lines = note.text.split("\n");
-      const more = lines.slice(1, 7).join("\n");
+      const hasTitle = note.title.trim() !== "";
+      const more = (hasTitle ? lines.slice(0, 6) : lines.slice(1, 7)).join("\n");
       return h(
         "div",
         { class: "pf-notes-card", style: `background:${note.color}` },
@@ -188,7 +214,7 @@ export const feature = {
           "button",
           { class: "pf-notes-open", type: "button", onclick: () => openEdit(note) },
           note.pinned ? h("span", { class: "pf-notes-pin", "aria-hidden": "true" }, "📌") : null,
-          h("span", { class: "pf-notes-line" }, firstLine(note.text)),
+          h("span", { class: "pf-notes-line" }, noteHeading(note)),
           more ? h("span", { class: "pf-notes-more" }, more) : null,
           h("span", { class: "p-sub pf-notes-time" }, "แก้ไข " + stamp(note.updated)),
         ),
@@ -248,39 +274,142 @@ export const feature = {
       paint();
     }
 
-    async function openAdd() {
-      const values = await ctx.sheet({
-        title: "โน้ตใหม่",
-        fields: [
-          { name: "text", label: "โน้ต", type: "textarea", required: true, value: "", placeholder: "พิมพ์โน้ต…" },
-          { name: "color", label: "สี", type: "color", value: DEFAULT_COLOR, options: NOTE_COLORS },
-        ],
-        submitLabel: "บันทึก",
-      });
-      if (!values || values.__danger) return;
-      save(addNote(data, { text: values.text, color: values.color }, Date.now()));
+    function openAdd() {
+      openEditor(null);
     }
 
-    async function openEdit(note) {
-      const values = await ctx.sheet({
-        title: "แก้ไขโน้ต",
-        fields: [
-          { name: "text", label: "โน้ต", type: "textarea", required: true, value: note.text },
-          { name: "color", label: "สี", type: "color", value: note.color, options: NOTE_COLORS },
-        ],
-        submitLabel: "บันทึก",
-        danger: { label: "ลบ" },
+    function openEdit(note) {
+      openEditor(note);
+    }
+
+    // Full-screen editor page (classes pf-ne-). Leaves save; a blank new note is dropped.
+    function openEditor(note) {
+      if (closeEditor) closeEditor();
+      const isNew = !note;
+      const original = isNew ? null : { id: note.id, title: note.title, text: note.text, color: note.color };
+      let color = isNew ? DEFAULT_COLOR : note.color;
+      let closed = false;
+      let editorEl = null;
+
+      const dots = NOTE_COLORS.map((c) => ({
+        value: c.value,
+        btn: h("button", {
+          class: "pf-ne-dot" + (c.value === color ? " on" : ""),
+          type: "button",
+          style: `background:${c.value}`,
+          "aria-label": c.label,
+          "aria-pressed": c.value === color ? "true" : "false",
+          onclick: () => {
+            color = c.value;
+            for (const d of dots) {
+              d.btn.classList.toggle("on", d.value === color);
+              d.btn.setAttribute("aria-pressed", d.value === color ? "true" : "false");
+            }
+          },
+        }),
+      }));
+
+      const backBtn = h("button", { class: "pf-ne-back", type: "button", "aria-label": "กลับ", onclick: () => close(true) }, "←");
+      const delBtn = isNew
+        ? null
+        : h("button", { class: "pf-ne-del", type: "button", "aria-label": "ลบโน้ต", onclick: () => onDelete() }, "🗑");
+      const top = h(
+        "div",
+        { class: "pf-ne-top" },
+        backBtn,
+        h("span", { class: "p-grow" }),
+        dots.map((d) => d.btn),
+        delBtn,
+      );
+      const titleEl = h("input", {
+        class: "pf-ne-title",
+        type: "text",
+        maxlength: String(MAX_TITLE),
+        placeholder: "หัวข้อ...",
+        "aria-label": "หัวข้อ",
+        value: isNew ? "" : note.title,
       });
-      if (!values) return;
-      if (values.__danger) {
-        if (await ctx.confirm("ลบโน้ตนี้?")) save(deleteNote(data, note.id));
-        return;
+      const dateEl = h("div", { class: "pf-ne-date" }, editorStamp(isNew ? Date.now() : note.updated));
+      const bodyEl = h("textarea", {
+        class: "pf-ne-body",
+        placeholder: "เริ่มพิมพ์ข้อความ...",
+        "aria-label": "ข้อความ",
+        value: isNew ? "" : note.text,
+      });
+      const card = h("div", { class: "pf-ne-card" }, bodyEl);
+      editorEl = h(
+        "div",
+        {
+          class: "pf-ne",
+          role: "dialog",
+          "aria-modal": "true",
+          "aria-label": "โน้ต",
+          onkeydown: (e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              close(true);
+            }
+          },
+        },
+        top,
+        titleEl,
+        dateEl,
+        card,
+      );
+
+      function saveDraft() {
+        const titleVal = titleEl.value;
+        const textVal = bodyEl.value;
+        const nextTitle = titleVal.trim().slice(0, MAX_TITLE);
+        const nextText = textVal.trim();
+        if (isNew) {
+          if (nextTitle === "" && nextText === "") return;
+          save(addNote(read(), { title: titleVal, text: textVal, color }, Date.now()));
+        } else {
+          if (nextTitle === original.title && nextText === original.text && color === original.color) return;
+          save(editNote(read(), original.id, { title: titleVal, text: textVal, color }, Date.now()));
+        }
+        if (typeof ctx.toast === "function") ctx.toast("บันทึกแล้ว");
       }
-      save(editNote(data, note.id, { text: values.text, color: values.color }, Date.now()));
+
+      function close(saveFirst) {
+        if (closed) return;
+        closed = true;
+        if (saveFirst) saveDraft();
+        editorEl.remove();
+        closeEditor = null;
+        chrome({});
+        if (alive) {
+          root.hidden = false;
+          data = read();
+          paint();
+        }
+      }
+
+      async function onDelete() {
+        if (closed || isNew) return;
+        if (!(await ctx.confirm("ลบโน้ตนี้?"))) return;
+        if (closed) return;
+        save(deleteNote(read(), original.id));
+        close(false);
+      }
+
+      closeEditor = () => close(true);
+      root.hidden = true;
+      host.append(editorEl);
+      chrome({ header: false, tabbar: false });
+      if (isNew) {
+        try {
+          bodyEl.focus();
+        } catch {
+          /* ignore */
+        }
+      }
     }
 
     paint();
     return () => {
+      if (closeEditor) closeEditor();
       alive = false;
       unsub();
     };

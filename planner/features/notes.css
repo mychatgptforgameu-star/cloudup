@@ -92,3 +92,114 @@
   text-align: center;
   margin: 12px 0;
 }
+
+/* full-screen note editor (classes .pf-ne-) */
+.pf-ne {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  background: var(--p-bg) url("../art/meadow.webp") center bottom / 100% auto no-repeat;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.pf-ne-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+}
+.pf-ne-back {
+  appearance: none;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--p-shadow);
+  color: var(--p-ink);
+  font: inherit;
+  font-size: 24px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.pf-ne-dot {
+  appearance: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+.pf-ne-dot.on {
+  border-color: var(--p-ink);
+}
+.pf-ne-del {
+  appearance: none;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--p-shadow);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pf-ne-title {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 18px 16px 2px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--p-ink);
+  outline: none;
+}
+.pf-ne-title::placeholder {
+  color: #d9b99a;
+}
+.pf-ne-date {
+  padding: 0 16px 12px;
+  font-size: 13px;
+  color: #c9a88a;
+}
+.pf-ne-card {
+  flex: 1;
+  min-height: 0;
+  margin: 0 16px;
+  display: flex;
+  background: #fff;
+  border-radius: 20px;
+  box-shadow: var(--p-shadow);
+}
+.pf-ne-body {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 0;
+  resize: none;
+  background: transparent;
+  font: inherit;
+  font-size: 17px;
+  line-height: 1.6;
+  padding: 16px;
+  color: #4a3a33;
+  outline: none;
+}
+.pf-ne-body::placeholder {
+  color: #c9b4a4;
+}

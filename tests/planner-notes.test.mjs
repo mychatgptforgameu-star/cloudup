@@ -12,6 +12,8 @@ import {
   sorted,
   firstLine,
   onDate,
+  noteHeading,
+  editorStamp,
 } from "../planner/features/notes.js";
 
 function deepFreeze(value) {
@@ -72,6 +74,7 @@ test("normalize drops bad items and fills defaults", () => {
   assert.deepEqual(out.notes[0], {
     id: "ok",
     text: "เก็บไว้",
+    title: "",
     color: "#e4f2cf",
     pinned: true,
     created: at("2026-12-05"),
@@ -250,4 +253,119 @@ test("feature contract and quick add", async () => {
   await feature.quick[0].run(cancelled);
   assert.equal(section.notes.length, 1);
   assert.deepEqual(toasts, ["จดแล้ว"]);
+});
+
+test("normalize keeps title as given, cuts it to 120 and defaults non-strings to empty", () => {
+  const long = "ก".repeat(150);
+  const out = normalize({
+    notes: [
+      note("t", "body", { title: "  หัวข้อเดิม  " }),
+      note("cut", "body", { title: long }),
+      note("num", "body", { title: 42 }),
+      note("none", "body"),
+      note("only", "", { title: "หัวข้อเดี่ยว" }),
+    ],
+  });
+  assert.equal(out.notes[0].title, "  หัวข้อเดิม  ");
+  assert.equal(out.notes[1].title, "ก".repeat(120));
+  assert.equal(out.notes[2].title, "");
+  assert.equal(out.notes[3].title, "");
+  assert.equal(out.notes[4].text, "");
+  assert.equal(out.notes[4].title, "หัวข้อเดี่ยว");
+  for (const n of normalize(FIXTURE()).notes) assert.equal(n.title, "");
+  assert.ok("title" in normalize({ notes: [note("x", "y")] }).notes[0]);
+});
+
+test("addNote saves a title-only note, trims and cuts the title, drops both-blank", () => {
+  const now = at("2026-12-14", 11, 30);
+  const titled = addNote(data(), { title: "  หัวข้อ  ", text: "  เนื้อหา  " }, now);
+  assert.equal(titled.notes.length, 1);
+  assert.equal(titled.notes[0].title, "หัวข้อ");
+  assert.equal(titled.notes[0].text, "เนื้อหา");
+  const only = addNote(data(), { title: "  เฉพาะหัวข้อ  " }, now);
+  assert.equal(only.notes.length, 1);
+  assert.equal(only.notes[0].title, "เฉพาะหัวข้อ");
+  assert.equal(only.notes[0].text, "");
+  assert.equal(only.notes[0].color, "#fff1c9");
+  const long = addNote(data(), { title: "ก".repeat(130) }, now);
+  assert.equal(long.notes[0].title, "ก".repeat(120));
+  const blank = FIXTURE();
+  assert.deepEqual(addNote(blank, { title: "   ", text: "\n" }, now), normalize(blank));
+  assert.deepEqual(addNote(blank, {}, now), normalize(blank));
+});
+
+test("editNote sets title, allows an empty body with a title, keeps old text when both blank", () => {
+  const now = at("2026-12-15", 7, 5);
+  const titled = editNote(FIXTURE(), "c", { title: "  หัวเรื่อง  " }, now);
+  const c1 = titled.notes.find((x) => x.id === "c");
+  assert.equal(c1.title, "หัวเรื่อง");
+  assert.equal(c1.text, "โน้ตเก่า");
+  assert.equal(c1.updated, now);
+  const emptyBody = editNote(titled, "c", { text: "   " }, now);
+  const c2 = emptyBody.notes.find((x) => x.id === "c");
+  assert.equal(c2.title, "หัวเรื่อง");
+  assert.equal(c2.text, "");
+  const cleared = editNote(emptyBody, "c", { title: "", text: "  " }, now);
+  const c3 = cleared.notes.find((x) => x.id === "c");
+  assert.equal(c3.title, "");
+  assert.equal(c3.text, "");
+  const keep = editNote(FIXTURE(), "c", { title: "", text: "  " }, now);
+  assert.equal(keep.notes.find((x) => x.id === "c").text, "โน้ตเก่า");
+  assert.equal(keep.notes.find((x) => x.id === "c").title, "");
+  const cutTitle = editNote(FIXTURE(), "b", { title: "ข".repeat(140) }, now);
+  assert.equal(cutTitle.notes.find((x) => x.id === "b").title, "ข".repeat(120));
+});
+
+test("search matches the title too", () => {
+  const base = data(note("a", "เนื้อหา", { title: "ซื้อของ" }), note("b", "หัวข้อในเนื้อหา"));
+  assert.deepEqual(
+    search(base, "ซื้อ").map((n) => n.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    search(base, "หัวข้อ").map((n) => n.id),
+    ["b"],
+  );
+  assert.equal(search(base, "").length, 2);
+});
+
+test("noteHeading prefers the title, cut at 60, else the first line", () => {
+  assert.equal(noteHeading(note("a", "บรรทัดแรก\nบรรทัดสอง", { title: "  หัวข้อ  " })), "หัวข้อ");
+  assert.equal(noteHeading(note("a", "บรรทัดแรก", { title: "   " })), "บรรทัดแรก");
+  assert.equal(noteHeading(note("a", "บรรทัดแรก")), "บรรทัดแรก");
+  const exact = "ก".repeat(60);
+  assert.equal(noteHeading(note("a", "x", { title: exact })), exact);
+  assert.equal(noteHeading(note("a", "x", { title: exact + "ก" })), exact + "…");
+});
+
+test("onDate uses the title when set, else the first line", () => {
+  const base = data(
+    note("a", "เนื้อหาเต็ม\nบรรทัดสอง", { title: "หัวข้อ", created: at("2026-12-14", 9) }),
+    note("b", "ไม่มีหัวข้อ\nบรรทัดสอง", { created: at("2026-12-14", 10) }),
+    note("c", "ห้ามขึ้น", { title: "   ", created: at("2026-12-14", 11) }),
+  );
+  assert.deepEqual(onDate(base, "2026-12-14"), [
+    { text: "โน้ต: หัวข้อ", done: false },
+    { text: "โน้ต: ไม่มีหัวข้อ", done: false },
+    { text: "โน้ต: ห้ามขึ้น", done: false },
+  ]);
+});
+
+test("editorStamp formats day, short Thai month, full Buddhist year and 24h time", () => {
+  assert.equal(editorStamp(new Date(2026, 11, 16, 0, 14).getTime()), "16 ธ.ค. 2569 00:14 น.");
+  assert.equal(editorStamp(new Date(2026, 0, 5, 9, 7).getTime()), "5 ม.ค. 2569 09:07 น.");
+  assert.equal(editorStamp(new Date(2026, 6, 31, 23, 59).getTime()), "31 ก.ค. 2569 23:59 น.");
+});
+
+test("new model helpers run on deep-frozen input without mutation", () => {
+  const base = deepFreeze(data(note("t", "body", { title: "หัว" })));
+  const before = JSON.stringify(base);
+  assert.equal(noteHeading(base.notes[0]), "หัว");
+  assert.deepEqual(
+    search(base, "หัว").map((n) => n.id),
+    ["t"],
+  );
+  assert.equal(addNote(base, { title: "ใหม่" }, 1).notes.length, 2);
+  assert.equal(editNote(base, "t", { title: "เปลี่ยน", text: "" }, 1).notes[0].title, "เปลี่ยน");
+  assert.equal(JSON.stringify(base), before);
 });
