@@ -7,12 +7,13 @@
 import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
 import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
-import { startUpload, login, listFolder, fetchThumbs, getLink, trashFile, searchFiles, renameFiles } from "./server.js";
+import { startUpload, startBackup, login, listFolder, fetchThumbs, getLink, trashFile, searchFiles, renameFiles } from "./server.js";
 import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } from "./resume.js";
 import { createBrowser, errorText, formatSize as browseSize, fileKind, viewItems, filterItems, tidyNames } from "./browse.js";
 import { createStore } from "./planner/store.js";
 import { FEATURES } from "./planner/registry.js";
 import { createPlanner, parseRoute } from "./planner/shell.js";
+import { readAccount, normalizeProfile, PROFILE_SECTION } from "./planner/account.js";
 
 const DONE_KEY = "cloudup.done";
 const SENDER_KEY = "cloudup.sender";
@@ -210,12 +211,13 @@ function uploadFetch(url, options = {}, onSent = null) {
 
 // Apps Script "start" with a deadline and a few tries. Not in `uploads`:
 // a page coming back must not abort it (that would fail the item at once).
-async function startWithRetry(args) {
+// `starter`/`tag` let the backup call reuse the same retry style.
+async function startWithRetry(args, starter = startUpload, tag = "start") {
   let last = null;
   for (let attempt = 1; attempt <= START_TRIES; attempt += 1) {
     const controller = new AbortController();
     try {
-      return await startUpload({
+      return await starter({
         ...args,
         fetchFn: (url, options) => timedFetch(url, options, controller, START_MS),
       });
@@ -223,7 +225,7 @@ async function startWithRetry(args) {
       last = err;
       // A server answer (start:...) other than a timeout or a network error is final.
       const msg = String((err && err.message) || err);
-      if (/^start:(?!http_5)/.test(msg)) break;
+      if (new RegExp(`^${tag}:(?!http_5)`).test(msg)) break;
       if (attempt < START_TRIES) await new Promise((r) => setTimeout(r, 2000 * attempt));
     }
   }
@@ -378,6 +380,52 @@ const UNDO_MS = 30000;
 const sortChips = Array.from(document.querySelectorAll("#files-organise-panel [data-sort]"));
 const typeChips = Array.from(document.querySelectorAll("#files-organise-panel [data-type]"));
 
+// Account page backup to Google Drive: uploads the backup JSON through the
+// receiver's backupStart session (device backup folder, keeps the latest 10).
+// Resolves {ok:true} when the upload finished; rejects Error("no-server") when
+// the upload server is not configured yet.
+async function backupToDrive(file, onProgress = null) {
+  if (!state.endpoint || typeof state.fetchFn !== "function") throw new Error("no-server");
+  const account = readAccount(storage);
+  const profile = normalizeProfile(plannerStore.get(PROFILE_SECTION));
+  const report = (loaded, total) => {
+    if (typeof onProgress === "function") onProgress(loaded, total);
+  };
+  const result = await uploadFile({
+    file,
+    fetchFn: (url, options = {}) => {
+      const range = /^bytes (\d+)-/.exec((options.headers && options.headers["Content-Range"]) || "");
+      const base = range ? Number(range[1]) : null;
+      return uploadFetch(url, options, base === null ? null : (sent) => {
+        const loaded = Math.min(base + sent, file.size);
+        report(loaded, file.size);
+      });
+    },
+    chunkSize: CHUNK_SIZE,
+    startSession: () =>
+      startWithRetry(
+        {
+          endpoint: state.endpoint,
+          device: account.deviceId,
+          deviceName: profile.name || "เครื่องนี้",
+          size: file.size,
+        },
+        startBackup,
+        "backup",
+      ),
+    onProgress: (loaded, total) => report(loaded, total),
+  });
+  if (result && result.status === "done") return { ok: true };
+  throw new Error((result && result.error) || "backup-failed");
+}
+
+// The profile name fills the upload sender field only while it is still empty.
+function profileNameChanged(name) {
+  if (readSender()) return;
+  saveSender(name);
+  if (els.senderInput) els.senderInput.value = name;
+}
+
 // Planner shell: renders on its own routes; works before boot and while the
 // upload server is not configured (planner data stays on the phone).
 const plannerStore = createStore(storage);
@@ -405,6 +453,8 @@ const planner = createPlanner({
       done: state.files.filter((f) => f.status === "done" || f.status === "skipped").length,
       active: state.active,
     }),
+    backupToDrive: (file, onProgress) => backupToDrive(file, onProgress),
+    profileNameChanged: (name) => profileNameChanged(name),
   },
 });
 
@@ -1099,6 +1149,7 @@ document.addEventListener("visibilitychange", () => {
     requestWakeLock();
   }
   resumeUploads();
+  if (state.endpoint) planner.autoBackupIfDue();
 });
 
 window.addEventListener("online", resumeUploads);
@@ -1317,6 +1368,10 @@ async function boot() {
   const waiting = Object.keys(readLedger(storage, Date.now())).length;
   if (waiting > 0) els.statusLine.textContent = `ค้าง ${waiting} ไฟล์ · เลือกไฟล์เดิมเพื่อส่งต่อ`;
   applyRoute();
+  // Automatic backup check 3 s after boot (silent; only when the server is configured).
+  setTimeout(() => {
+    if (state.endpoint) planner.autoBackupIfDue();
+  }, 3000);
 }
 
 if (els.senderInput) {

@@ -31,6 +31,35 @@ export async function startUpload({ endpoint, fetchFn, fileName, mimeType, size,
   return data.uploadUrl;
 }
 
+/**
+ * Start one backup session (receiver action "backupStart").
+ * Resolves with the resumable session URL.
+ * Throws Error("backup:<error>"), Error("backup:http_<status>") or
+ * Error("backup:bad_response").
+ */
+export async function startBackup({ endpoint, fetchFn, device, deviceName, size }) {
+  // text/plain avoids a CORS preflight against Apps Script.
+  const res = await fetchFn(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ action: "backupStart", device, deviceName, size }),
+    redirect: "follow",
+  });
+  if (!res.ok) throw new Error(`backup:http_${res.status}`);
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error("backup:bad_response");
+  }
+  if (!data || typeof data !== "object") throw new Error("backup:bad_response");
+  if (data.ok === false) throw new Error(`backup:${data.error || "unknown"}`);
+  if (data.ok !== true || typeof data.uploadUrl !== "string" || !data.uploadUrl) {
+    throw new Error("backup:bad_response");
+  }
+  return data.uploadUrl;
+}
+
 // Shared POST for the browsing calls: same transport and failure style as
 // startUpload, but the server's JSON object is returned as is (an
 // {ok:false,error} answer is a normal result, not a throw).

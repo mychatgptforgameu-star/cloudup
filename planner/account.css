@@ -1,0 +1,474 @@
+/* planner/account.css — "บัญชีผู้ใช้งาน" page (all classes ac-*). Felt-craft tokens from base.css, phone first. */
+.ac-page {
+  display: grid;
+  gap: 14px;
+  padding: 12px 16px 8px;
+  color: var(--p-text);
+  overflow-wrap: anywhere;
+}
+.ac-page *,
+.ac-page *::before,
+.ac-page *::after {
+  box-sizing: border-box;
+}
+.ac-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+/* ---- header: white rounded bar, round back button, brown bold title ---- */
+.ac-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--p-card);
+  border-radius: calc(var(--p-radius) + 4px);
+  box-shadow: var(--p-shadow);
+  padding: 8px 12px 8px 8px;
+}
+.ac-back {
+  appearance: none;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--p-card);
+  box-shadow: 0 1px 0 var(--p-line), 0 0 0 1px var(--p-line);
+  color: var(--p-ink);
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ac-title {
+  margin: 0;
+  min-width: 0;
+  color: var(--p-ink);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* ---- cards ---- */
+.ac-card {
+  background: var(--p-card);
+  border-radius: var(--p-radius);
+  box-shadow: var(--p-shadow);
+  padding: 16px;
+  min-width: 0;
+}
+
+/* ---- profile card ---- */
+.ac-profile {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.ac-avatar-btn {
+  appearance: none;
+  position: relative;
+  width: 104px;
+  height: 104px;
+  padding: 0;
+  border: 3px solid var(--p-green);
+  border-radius: 50%;
+  background: var(--p-green-soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  overflow: visible;
+}
+.ac-avatar-img {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.ac-avatar-icon {
+  width: 56px;
+  height: 56px;
+  color: var(--p-green-dark);
+}
+.ac-avatar-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--p-card);
+  box-shadow: 0 2px 0 var(--p-line), 0 0 0 1px var(--p-line);
+  display: grid;
+  place-items: center;
+  color: var(--p-ink);
+}
+.ac-avatar-badge-icon {
+  width: 17px;
+  height: 17px;
+}
+.ac-name-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--p-ink);
+  font: inherit;
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1.3;
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.ac-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ac-name-edit {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--p-muted);
+}
+
+/* ---- mode card ---- */
+.ac-mode {
+  display: grid;
+  gap: 12px;
+}
+.ac-mode-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ac-mode-label {
+  color: var(--p-muted);
+  font-size: 13px;
+}
+.ac-mode-value {
+  color: var(--p-ink);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: right;
+  min-width: 0;
+}
+.ac-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--p-green-soft);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--p-text);
+}
+.ac-info-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--p-green-dark);
+}
+.ac-info-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ac-rows {
+  display: grid;
+}
+
+/* ---- rows (icon tile + title/sub + status circle) ---- */
+.ac-row {
+  appearance: none;
+  width: 100%;
+  min-height: 64px;
+  border: 0;
+  background: transparent;
+  color: var(--p-text);
+  font: inherit;
+  text-align: left;
+  padding: 10px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.ac-rows > .ac-row + .ac-row,
+.ac-rows > .ac-panel {
+  border-top: 1px solid var(--p-line);
+}
+.ac-tile {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--p-green-soft);
+  color: var(--p-green-dark);
+}
+.ac-tile-local {
+  background: var(--p-green-soft);
+  color: var(--p-green-dark);
+}
+.ac-tile-cloud {
+  background: var(--p-blue-soft);
+  color: #3b7fb5;
+}
+.ac-tile-sync {
+  background: var(--p-green-soft);
+  color: var(--p-green-dark);
+}
+.ac-row-local:active,
+.ac-row-backup:active {
+  opacity: 0.85;
+}
+.ac-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ac-row-title {
+  color: var(--p-ink);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.ac-row-sub {
+  color: var(--p-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.ac-last {
+  color: var(--p-green-dark);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.ac-status {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+.ac-status-yes {
+  background: var(--p-green);
+}
+.ac-status-no {
+  background: #cfc6bf;
+}
+.ac-status-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* ---- backup panel (inner pale panel) ---- */
+.ac-panel {
+  display: grid;
+  gap: 12px;
+  background: var(--p-bg);
+  border-radius: 16px;
+  padding: 12px;
+  margin: 2px 0 4px;
+  min-width: 0;
+}
+.ac-panel[hidden] {
+  display: none;
+}
+.ac-pills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ac-pill {
+  appearance: none;
+  border: 0;
+  min-width: 0;
+  min-height: 48px;
+  border-radius: 999px;
+  padding: 8px 10px;
+  background: var(--p-card);
+  box-shadow: var(--p-shadow);
+  color: var(--p-ink);
+  font: inherit;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  cursor: pointer;
+}
+.ac-pill:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.ac-pill-drive:active,
+.ac-pill-icloud:active {
+  transform: scale(0.98);
+}
+.ac-pill-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.ac-pill-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ac-auto {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--p-card);
+  border-radius: 14px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.ac-auto-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ac-auto-title {
+  color: var(--p-ink);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+/* iOS-style switch: 56x44 tap area with a 52x32 track */
+.ac-switch {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 44px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ac-switch::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 6px;
+  width: 52px;
+  height: 32px;
+  border-radius: 999px;
+  background: #cfc6bf;
+  transition: background 160ms ease;
+}
+.ac-switch::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 9px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(74, 58, 51, 0.3);
+  transition: transform 160ms ease;
+}
+.ac-switch[aria-checked="true"]::before {
+  background: var(--p-green);
+}
+.ac-switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+}
+
+/* ---- restore + note ---- */
+.ac-restore {
+  justify-self: center;
+  min-height: 44px;
+  width: 100%;
+  max-width: 340px;
+  border: 1px solid var(--p-line);
+  color: var(--p-ink);
+}
+.ac-note {
+  margin: 0 4px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ---- menu profile row (rendered by planner/shell.js renderMenu) ---- */
+.ac-row-avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.ac-row-avatar-empty {
+  display: grid;
+  place-items: center;
+  background: var(--p-green-soft);
+  border: 2px solid var(--p-green);
+  color: var(--p-green-dark);
+}
+.ac-row-avatar-icon {
+  width: 26px;
+  height: 26px;
+}
+.ac-profile-row .ac-row-avatar {
+  margin: 0;
+}
+
+/* ---- narrow phones: pills stay side by side at 320 px (text wraps, icons shrink) ---- */
+@media (max-width: 360px) {
+  .ac-page {
+    padding: 10px 12px 8px;
+    gap: 12px;
+  }
+  .ac-card {
+    padding: 12px;
+  }
+  .ac-panel {
+    padding: 10px;
+  }
+  .ac-pills {
+    gap: 8px;
+  }
+  .ac-pill {
+    font-size: 12px;
+    gap: 4px;
+    padding: 6px 6px;
+    min-height: 48px;
+  }
+  .ac-pill-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .ac-avatar-btn {
+    width: 92px;
+    height: 92px;
+  }
+  .ac-title {
+    font-size: 18px;
+  }
+}

@@ -13,6 +13,9 @@
  *   POST {"action":"start", "fileName":..., "mimeType":..., "size":..., "sender":...}
  *     -> {"ok":true,"uploadUrl":"<location>","folder":"<root>/<date>/<sender>"}
  *     -> {"ok":false,"error":"bad_action"|"bad_json"|"bad_size"|"drive_<status>"|"server"}
+ *   POST {"action":"backupStart", "device":..., "deviceName":..., "size":...}
+ *     -> {"ok":true,"uploadUrl":"<location>","folder":"<root>/สำรองข้อมูล/<folderName>","fileName":...,"pruned":<n>}
+ *     -> {"ok":false,"error":"bad_device"|"bad_size"|"drive_<status>"|"server"}
  *   POST {"action":"login", "password":...}
  *     -> {"ok":true,"token":"v1.<expMs>.<sig>","expiresAt":<ms>,"root":<list answer>}
  *        `root` is exactly the answer of the root `list` (S1)
@@ -82,6 +85,12 @@ const RENAME_MAX = 60;
 const RENAME_NAME_MAX = 120;
 const EXT_MAX = 8;
 
+const BACKUP_FOLDER_NAME = "สำรองข้อมูล";
+const BACKUP_KEEP = 10;
+const BACKUP_MAX_SIZE = 209715200;
+const BACKUP_DEVICE_RE = /^[a-f0-9]{32}$/;
+const BACKUP_DEFAULT_NAME = "เครื่องนี้";
+
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
@@ -107,6 +116,9 @@ function doPost(e) {
     maybeSweep_();
     if (body.action === "start") {
       return handleStart_(body);
+    }
+    if (body.action === "backupStart") {
+      return handleBackupStart_(body);
     }
     if (body.action === "login") {
       return handleLogin_(body);
@@ -189,6 +201,141 @@ function handleStart_(body) {
     console.error(err);
     return jsonOut({ ok: false, error: "server" });
   }
+}
+
+/**
+ * Phone backup (no login, like start): one resumable session for a JSON backup
+ * in ROOT_FOLDER_NAME / BACKUP_FOLDER_NAME / "<deviceName> · <device[0..6]>".
+ * Older backups of the same device beyond BACKUP_KEEP - 1 are trashed first,
+ * so at most BACKUP_KEEP live backups remain once the new one is uploaded.
+ */
+function handleBackupStart_(body) {
+  try {
+    const device = body.device;
+    if (typeof device !== "string" || !BACKUP_DEVICE_RE.test(device)) {
+      return jsonOut({ ok: false, error: "bad_device" });
+    }
+    const size = body.size;
+    if (typeof size !== "number" || !Number.isInteger(size) || size < 1 || size > BACKUP_MAX_SIZE) {
+      return jsonOut({ ok: false, error: "bad_size" });
+    }
+
+    const deviceName = cleanName(body.deviceName, 40) || BACKUP_DEFAULT_NAME;
+    const folderName = deviceName + " · " + device.slice(0, 6);
+
+    const root = ensureFolder(DriveApp.getRootFolder(), ROOT_FOLDER_NAME);
+    const backupRoot = ensureFolder(root, BACKUP_FOLDER_NAME);
+    const folder = ensureFolder(backupRoot, folderName);
+
+    const pruned = pruneBackups_(device);
+
+    const fileName = "cloudup-backup-" +
+      Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd_HHmm") + ".json";
+
+    const res = UrlFetchApp.fetch(
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size",
+      {
+        method: "post",
+        contentType: "application/json; charset=UTF-8",
+        headers: {
+          Authorization: "Bearer " + ScriptApp.getOAuthToken(),
+          "X-Upload-Content-Type": "application/json",
+          "X-Upload-Content-Length": String(size),
+          Origin: ALLOWED_ORIGIN
+        },
+        payload: JSON.stringify({
+          name: fileName,
+          parents: [folder.getId()],
+          mimeType: "application/json",
+          appProperties: { cloudupBackup: device }
+        }),
+        muteHttpExceptions: true
+      }
+    );
+
+    const status = res.getResponseCode();
+    if (status !== 200) {
+      return jsonOut({ ok: false, error: "drive_" + status });
+    }
+    const headers = res.getHeaders() || {};
+    const location = headers.Location || headers.location;
+    if (!location) {
+      return jsonOut({ ok: false, error: "drive_" + status });
+    }
+
+    return jsonOut({
+      ok: true,
+      uploadUrl: location,
+      folder: ROOT_FOLDER_NAME + "/" + BACKUP_FOLDER_NAME + "/" + folderName,
+      fileName: fileName,
+      pruned: pruned
+    });
+  } catch (err) {
+    console.error(err);
+    return jsonOut({ ok: false, error: "server" });
+  }
+}
+
+/**
+ * Trash every backup of `device` after the newest BACKUP_KEEP - 1 files of the
+ * Drive list (newest first). Only files returned by the cloudupBackup query are
+ * touched. Any failure is logged and never fails the upload request; returns
+ * how many files were actually trashed (PATCH answered 200).
+ */
+function pruneBackups_(device) {
+  let pruned = 0;
+  try {
+    const enc = encodeURIComponent;
+    const q = "appProperties has { key='cloudupBackup' and value='" + device +
+      "' } and trashed = false";
+    const url = DRIVE_API + "/files?q=" + enc(q) +
+      "&orderBy=" + enc("createdTime desc") +
+      "&fields=" + enc("files(id,createdTime)") +
+      "&pageSize=100";
+    const res = UrlFetchApp.fetch(url, {
+      method: "get",
+      headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+    const status = res.getResponseCode();
+    if (status !== 200) {
+      console.error("backup prune list failed: " + status);
+      return 0;
+    }
+    let data = null;
+    try {
+      data = JSON.parse(res.getContentText() || "{}");
+    } catch (err) {
+      data = null;
+    }
+    const files = data && Array.isArray(data.files) ? data.files : [];
+    const extra = files.slice(BACKUP_KEEP - 1);
+    for (let i = 0; i < extra.length; i++) {
+      const id = extra[i] && extra[i].id;
+      if (typeof id !== "string" || !ID_RE.test(id)) {
+        continue;
+      }
+      try {
+        const pres = UrlFetchApp.fetch(DRIVE_API + "/files/" + enc(id), {
+          method: "patch",
+          contentType: "application/json",
+          payload: JSON.stringify({ trashed: true }),
+          headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+          muteHttpExceptions: true
+        });
+        if (pres.getResponseCode() === 200) {
+          pruned += 1;
+        } else {
+          console.error("backup prune trash failed: " + pres.getResponseCode());
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  } catch (err) {
+    console.error(err);
+  }
+  return pruned;
 }
 
 function nowMs_() {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { startUpload, trashFile, searchFiles, renameFiles } from "../server.js";
+import { startUpload, startBackup, trashFile, searchFiles, renameFiles } from "../server.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
 const SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=U1";
@@ -79,6 +79,57 @@ test("0-byte size and empty sender are sent as given", async () => {
   const body = JSON.parse(fetchFn.calls[0].options.body);
   assert.equal(body.size, 0);
   assert.equal(body.sender, "");
+});
+
+const backupArgs = (fetchFn, extra = {}) => ({
+  endpoint: ENDPOINT,
+  fetchFn,
+  device: "a".repeat(32),
+  deviceName: "ต้น",
+  size: 120,
+  ...extra,
+});
+
+test("startBackup ok resolves the upload URL and posts the documented body", async () => {
+  const fetchFn = recorder(() => json({ ok: true, uploadUrl: SESSION, folder: "f", fileName: "cloudup-backup-x.json", pruned: 0 }));
+  const url = await startBackup(backupArgs(fetchFn));
+  assert.equal(url, SESSION);
+  assert.equal(fetchFn.calls.length, 1);
+  const call = fetchFn.calls[0];
+  assert.equal(call.url, ENDPOINT);
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.options.headers["Content-Type"], "text/plain;charset=utf-8");
+  assert.equal(call.options.redirect, "follow");
+  assert.deepEqual(JSON.parse(call.options.body), {
+    action: "backupStart",
+    device: "a".repeat(32),
+    deviceName: "ต้น",
+    size: 120,
+  });
+});
+
+test("startBackup ok:false throws backup:<error>", async () => {
+  const fetchFn = recorder(() => json({ ok: false, error: "bad_device" }));
+  await assert.rejects(startBackup(backupArgs(fetchFn)), /^Error: backup:bad_device$/);
+  const fetchFn2 = recorder(() => json({ ok: false }));
+  await assert.rejects(startBackup(backupArgs(fetchFn2)), /^Error: backup:unknown$/);
+});
+
+test("startBackup non-2xx throws backup:http_<status>", async () => {
+  const fetchFn = recorder(() => new Response("", { status: 502 }));
+  await assert.rejects(startBackup(backupArgs(fetchFn)), /^Error: backup:http_502$/);
+});
+
+test("startBackup bad JSON throws backup:bad_response", async () => {
+  const fetchFn = recorder(() => new Response("<html>oops</html>", { status: 200 }));
+  await assert.rejects(startBackup(backupArgs(fetchFn)), /backup:bad_response/);
+});
+
+test("startBackup missing uploadUrl throws backup:bad_response", async () => {
+  const fetchFn = recorder(() => json({ ok: true, folder: "x/y/z" }));
+  await assert.rejects(startBackup(backupArgs(fetchFn)), /backup:bad_response/);
+  const fetchFn2 = recorder(() => json(null));
+  await assert.rejects(startBackup(backupArgs(fetchFn2)), /backup:bad_response/);
 });
 
 const trashArgs = (fetchFn, extra = {}) => ({

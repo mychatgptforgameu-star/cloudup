@@ -3,6 +3,7 @@ import { h, clear } from "./dom.js";
 import { todayIso, parseMoney, clamp, TH_DAYS_SHORT } from "./util.js";
 import { FEATURES, featureById } from "./registry.js";
 import { createMediaStore } from "./media.js";
+import { renderAccount, readAccount, writeAccount, autoBackupDue, normalizeProfile, backupName, personIcon, PROFILE_SECTION } from "./account.js";
 
 const UPLOAD_CARDS = [
   { kind: "upload", id: "media", title: "อัปรูป/วิดีโอ", emoji: "📷", art: "up-media" },
@@ -21,6 +22,7 @@ export function parseRoute(hash, features = FEATURES) {
   if (value === "#/calendar") return { name: "calendar" };
   if (value === "#/notes") return { name: "notes" };
   if (value === "#/menu") return { name: "menu" };
+  if (value === "#/account") return { name: "account" };
   const match = /^#\/f\/([a-z]+)$/.exec(value);
   if (match && featureIds(features).includes(match[1])) return { name: "feature", id: match[1] };
   return { name: "plan" };
@@ -113,9 +115,26 @@ export function convertValues(fields, raw) {
   return { ok: missing.length === 0, values, missing };
 }
 
+// localStorage for the account settings, guarded (private mode or node: memory fallback).
+function accountStorage() {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) return window.localStorage;
+  } catch {
+    /* storage may be blocked */
+  }
+  const memory = new Map();
+  return {
+    getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+    setItem: (key, value) => {
+      memory.set(key, String(value));
+    },
+  };
+}
+
 export function createPlanner({ root, tabbar, store, features = FEATURES, hooks = {} }) {
   const call = (name, ...args) => {
     if (typeof hooks[name] === "function") return hooks[name](...args);
+    if (name === "autoBackupIfDue") return autoBackupIfDue();
     return undefined;
   };
   const go = (hash) => {
@@ -521,6 +540,47 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
 
+  // Silent automatic backup: at most one run at a time; a failure changes nothing (retried next open).
+  let autoRunning = false;
+  async function autoBackupIfDue() {
+    if (autoRunning) return false;
+    const storage = accountStorage();
+    const account = readAccount(storage);
+    if (!autoBackupDue(account, Date.now())) return false;
+    if (typeof hooks.backupToDrive !== "function") return false;
+    autoRunning = true;
+    try {
+      const json = await backupJson();
+      const file = new File([json], backupName(todayIso()), { type: "application/json" });
+      await hooks.backupToDrive(file, () => {});
+      const now = Date.now();
+      const current = readAccount(storage);
+      writeAccount(storage, { ...current, lastAutoAt: now, lastBackupAt: now, lastBackupWhere: "drive" });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      autoRunning = false;
+    }
+  }
+
+  function renderAccountPage() {
+    return renderAccount({
+      h,
+      store,
+      art,
+      toast,
+      sheet,
+      confirm,
+      go,
+      call,
+      backupJson,
+      downloadBackup,
+      restoreBackup,
+      storage: accountStorage(),
+    });
+  }
+
   function restoreBackup() {
     const input = h("input", { type: "file", accept: "application/json,.json", hidden: true });
     input.addEventListener("change", async () => {
@@ -565,11 +625,26 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
     return row;
   }
 
+  function profileRow() {
+    const profile = normalizeProfile(store.get(PROFILE_SECTION));
+    const icon = profile.avatar
+      ? h("img", { class: "ac-row-avatar", src: profile.avatar, alt: "" })
+      : h("span", { class: "ac-row-avatar ac-row-avatar-empty", "aria-hidden": "true" }, personIcon("ac-row-avatar-icon"));
+    return h(
+      "button",
+      { type: "button", class: "ps-menu-row ac-profile-row", onclick: () => go("#/account") },
+      icon,
+      h("span", { class: "p-grow ps-menu-text" }, h("span", { class: "ps-menu-label" }, profile.name || "ยังไม่ได้ตั้งชื่อ"), h("span", { class: "p-sub" }, "บัญชีผู้ใช้งาน")),
+      h("span", { class: "ps-menu-arrow", "aria-hidden": "true" }, "›"),
+    );
+  }
+
   function renderMenu() {
     return h(
       "div",
       { class: "ps-menu" },
       h("h1", { class: "p-title ps-menu-title" }, "เมนู"),
+      profileRow(),
       menuRow(["menu-backup", "📥"], "สำรองข้อมูลแพลนเนอร์", "ดาวน์โหลดเป็นไฟล์ .json", downloadBackup),
       menuRow(["menu-cloud", "☁️"], "สำรองขึ้นอากาศ", "ส่งไฟล์สำรองเข้า Google Drive", uploadBackup),
       menuRow(["menu-restore", "📂"], "กู้คืนจากไฟล์", "เลือกไฟล์ .json สำรอง", restoreBackup),
@@ -683,7 +758,16 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
   }
 
   function setActive(route) {
-    const active = route.name === "calendar" ? "calendar" : route.name === "notes" ? "notes" : route.name === "menu" ? "menu" : route.name === "plan" || route.name === "feature" ? "plan" : null;
+    const active =
+      route.name === "calendar"
+        ? "calendar"
+        : route.name === "notes"
+          ? "notes"
+          : route.name === "menu" || route.name === "account"
+            ? "menu"
+            : route.name === "plan" || route.name === "feature"
+              ? "plan"
+              : null;
     for (const button of tabbar.querySelectorAll(".ps-tab")) {
       const on = button.dataset.tab === active;
       button.classList.toggle("on", on);
@@ -706,6 +790,7 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
       else if (route.name === "calendar") page = renderTab("events");
       else if (route.name === "notes") page = renderTab("notes");
       else if (route.name === "menu") page = renderMenu();
+      else if (route.name === "account") page = renderAccountPage();
       else page = h("div");
       root.appendChild(page);
       setActive(route);
@@ -716,5 +801,6 @@ export function createPlanner({ root, tabbar, store, features = FEATURES, hooks 
       root.hidden = true;
     },
     setActive,
+    autoBackupIfDue,
   };
 }

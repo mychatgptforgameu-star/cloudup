@@ -1,5 +1,5 @@
 // sw.js — app-shell cache only. Same-origin files, never Google hosts.
-const CACHE = "cloudup-v35";
+const CACHE = "cloudup-v36";
 const SHELL = [
   "./",
   "./index.html",
@@ -23,6 +23,8 @@ const SHELL = [
   "./planner/shell.js",
   "./planner/base.css",
   "./planner/shell.css",
+  "./planner/account.js",
+  "./planner/account.css",
   "./planner/features/matrix.js",
   "./planner/features/matrix.css",
   "./planner/art/matrix.webp",

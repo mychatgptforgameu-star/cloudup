@@ -46,6 +46,7 @@ function setup(prelude = SECRET_LINE) {
   const patchLog = [];
   const thumbRoutes = new Map();
   const permLog = [];
+  const formatCalls = [];
   const state = {
     patchThrows: false,
     propDelThrows: false,
@@ -58,7 +59,10 @@ function setup(prelude = SECRET_LINE) {
     permThrows: false,
     delStatus: 204,
     propGetsThrow: false,
-    driveQuery: null
+    driveQuery: null,
+    backupList: { status: 200, body: { files: [] } },
+    backupListThrows: false,
+    formatDate: null
   };
   const out = { text: null };
 
@@ -153,7 +157,14 @@ function setup(prelude = SECRET_LINE) {
             const entry = fileRoutes.get(decodeURIComponent(fileM[1])) || { status: 404, body: {} };
             return resOf(entry.status, entry.body, entry.headers, entry.bytes);
           }
-          const m = /'([^']+)' in parents/.exec(decodeURIComponent(url));
+          const decodedUrl = decodeURIComponent(url);
+          if (decodedUrl.indexOf("/files?q=") !== -1 &&
+              decodedUrl.indexOf("appProperties has { key='cloudupBackup'") !== -1) {
+            if (state.backupListThrows) throw new Error("backup list failed");
+            const entry = state.backupList || { status: 200, body: { files: [] } };
+            return resOf(entry.status, entry.body, entry.headers);
+          }
+          const m = /'([^']+)' in parents/.exec(decodedUrl);
           const entry = state.driveList.get(m ? m[1] : "") || { status: 200, body: { files: [] } };
           return resOf(entry.status, entry.body);
         }
@@ -240,7 +251,11 @@ function setup(prelude = SECRET_LINE) {
       MimeType: { JSON: "application/json" }
     },
     Utilities: {
-      formatDate: () => "2026-12-12",
+      formatDate: (date, tz, fmt) => {
+        formatCalls.push({ date, tz, fmt });
+        if (state.formatDate) return state.formatDate(date, tz, fmt);
+        return "2026-12-12";
+      },
       computeHmacSha256Signature(value, key) {
         const dig = crypto.createHmac("sha256", key).update(String(value), "utf8").digest();
         return Array.from(dig, (b) => (b > 127 ? b - 256 : b));
@@ -364,6 +379,7 @@ function setup(prelude = SECRET_LINE) {
     fileRoutes,
     thumbRoutes,
     permLog,
+    formatCalls,
     fileOf,
     fileStatus,
     patchRoutes,
@@ -2012,4 +2028,297 @@ test("N7 rename per-item drive_<status> on GET and PATCH; 404 on PATCH is not_fo
     h2.post({ action: "rename", token: t2, items: [{ id: d, t: ticketOf(d), name: "x" }] }).body,
     { ok: false, error: "server" }
   );
+});
+
+// --- backupStart (B) ---
+
+const DEVICE = "0123456789abcdef0123456789abcdef";
+const BACKUP_FOLDER = "สำรองข้อมูล";
+const backupBody = (over = {}) => ({
+  action: "backupStart",
+  device: DEVICE,
+  deviceName: "มือถือ",
+  size: 12345,
+  ...over
+});
+const backupListCall = (h) => h.fetchCalls.find((c) => c.url.indexOf(DRIVE + "/files?q=") === 0);
+const backupFiles = (n) => Array.from({ length: n }, (_, i) => ({
+  id: "BACKUPFILE" + String(i + 1).padStart(2, "0"),
+  createdTime: "2026-12-" + String(28 - i).padStart(2, "0") + "T00:00:00.000Z"
+}));
+
+test("B1 bad device: missing, uppercase hex and 31 chars are bad_device with no fetch", () => {
+  const missing = backupBody();
+  delete missing.device;
+  const bads = [
+    missing,
+    backupBody({ device: "0123456789ABCDEF0123456789abcdef" }),
+    backupBody({ device: "0123456789abcdef0123456789abcde" }),
+    backupBody({ device: 12345 }),
+    backupBody({ device: "g123456789abcdef0123456789abcdef" }),
+    backupBody({ device: DEVICE + "0" })
+  ];
+  for (const b of bads) {
+    const h = setup();
+    assert.deepEqual(h.post(b).body, { ok: false, error: "bad_device" });
+    assert.equal(h.fetchCalls.length, 0);
+    assert.equal(h.created.length, 0);
+    assert.equal(h.patchLog.length, 0);
+  }
+});
+
+test("B2 bad size: 0, 1.5, 209715201 and a string are bad_size before any Drive call", () => {
+  for (const size of [0, 1.5, 209715201, "12345", -1, null]) {
+    const h = setup();
+    assert.deepEqual(h.post(backupBody({ size })).body, { ok: false, error: "bad_size" });
+    assert.equal(h.fetchCalls.length, 0);
+    assert.equal(h.created.length, 0);
+    assert.equal(h.patchLog.length, 0);
+  }
+  const h1 = setup();
+  assert.equal(h1.post(backupBody({ size: 1 })).body.ok, true);
+  const h2 = setup();
+  assert.equal(h2.post(backupBody({ size: 209715200 })).body.ok, true);
+});
+
+test("B3 folder chain and the default device name when deviceName is empty", () => {
+  const h = setup();
+  const b = backupBody();
+  delete b.deviceName;
+  const r = h.post(b);
+  assert.equal(r.body.ok, true);
+  assert.deepEqual(h.created.map((f) => f.name), [ROOT_NAME, BACKUP_FOLDER, "เครื่องนี้ · 012345"]);
+  assert.equal(h.created[0].parentId, "root");
+  assert.equal(h.created[1].parentId, h.created[0].id);
+  assert.equal(h.created[2].parentId, h.created[1].id);
+  assert.equal(r.body.folder, "อัปจากมือถือ/สำรองข้อมูล/เครื่องนี้ · 012345");
+  const session = h.fetchCalls.find((c) => c.url === UPLOAD_URL);
+  assert.deepEqual(JSON.parse(session.opts.payload).parents, [h.created[2].id]);
+
+  const r2 = h.post(b);
+  assert.equal(r2.body.ok, true);
+  assert.equal(h.created.length, 3, "folders are reused on the second call");
+  assert.equal(h.lock.waits.length, 6);
+  assert.equal(h.lock.released, 6);
+});
+
+test("B4 deviceName is cleaned and cut to 40 chars; empty after cleaning uses the default", () => {
+  const h = setup();
+  const r = h.post(backupBody({ deviceName: "  โทรศัพท์/Joe:iPhone  " }));
+  assert.equal(h.created[2].name, "โทรศัพท์JoeiPhone · 012345");
+  assert.equal(r.body.folder, "อัปจากมือถือ/สำรองข้อมูล/โทรศัพท์JoeiPhone · 012345");
+
+  const h2 = setup();
+  h2.post(backupBody({ deviceName: "z".repeat(50) }));
+  assert.equal(h2.created[2].name, "z".repeat(40) + " · 012345");
+
+  for (const empty of ["", "   ", "///", null, undefined]) {
+    const h3 = setup();
+    const r3 = h3.post(backupBody({ deviceName: empty }));
+    assert.equal(h3.created[2].name, "เครื่องนี้ · 012345");
+    assert.equal(r3.body.folder, "อัปจากมือถือ/สำรองข้อมูล/เครื่องนี้ · 012345");
+  }
+});
+
+test("B5 file name is cloudup-backup-<yyyy-MM-dd_HHmm>.json in Asia/Bangkok", () => {
+  const h = setup();
+  h.state.formatDate = (date, tz, fmt) => (fmt === "yyyy-MM-dd_HHmm" ? "2026-12-12_0935" : "2026-12-12");
+  const r = h.post(backupBody());
+  assert.equal(r.body.fileName, "cloudup-backup-2026-12-12_0935.json");
+  const session = h.fetchCalls.find((c) => c.url === UPLOAD_URL);
+  assert.equal(JSON.parse(session.opts.payload).name, "cloudup-backup-2026-12-12_0935.json");
+  const fc = h.formatCalls.find((c) => c.fmt === "yyyy-MM-dd_HHmm");
+  assert.ok(fc, "formatDate was called with yyyy-MM-dd_HHmm");
+  assert.equal(fc.tz, "Asia/Bangkok");
+  assert.equal(typeof fc.date.getTime, "function");
+  assert.ok(Math.abs(fc.date.getTime() - Date.now()) < 60000);
+});
+
+test("B6 session POST carries name, parents, mimeType appProperties and JSON upload headers", () => {
+  const h = setup();
+  const r = h.post(backupBody({ size: 4096 }));
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.uploadUrl, "https://upload.test/LOC1");
+  assert.equal(r.body.fileName, "cloudup-backup-2026-12-12.json");
+  assert.equal(r.body.pruned, 0);
+  assert.equal(r.res.getMimeType(), "application/json");
+  assert.ok(!r.text.includes(TOKEN));
+  const sessions = h.fetchCalls.filter((c) => c.url === UPLOAD_URL);
+  assert.equal(sessions.length, 1);
+  const call = sessions[0];
+  assert.equal(call.opts.method, "post");
+  assert.equal(call.opts.contentType, "application/json; charset=UTF-8");
+  assert.equal(call.opts.headers.Authorization, BEARER);
+  assert.equal(call.opts.headers["X-Upload-Content-Type"], "application/json");
+  assert.equal(call.opts.headers["X-Upload-Content-Length"], "4096");
+  assert.equal(call.opts.headers.Origin, ORIGIN);
+  assert.equal(call.opts.muteHttpExceptions, true);
+  assert.deepEqual(JSON.parse(call.opts.payload), {
+    name: "cloudup-backup-2026-12-12.json",
+    parents: [h.created[2].id],
+    mimeType: "application/json",
+    appProperties: { cloudupBackup: DEVICE }
+  });
+});
+
+test("B7 prune lists by appProperties newest first, keeps 9 and trashes the rest before the session", () => {
+  const h = setup();
+  h.state.backupList = { status: 200, body: { files: backupFiles(12) } };
+  const r = h.post(backupBody());
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.pruned, 3);
+  assert.deepEqual(h.patchLog.map((p) => p.id), ["BACKUPFILE10", "BACKUPFILE11", "BACKUPFILE12"]);
+  for (const p of h.patchLog) {
+    assert.equal(p.payload, '{"trashed":true}');
+    assert.equal(p.contentType, "application/json");
+    assert.equal(p.headers.Authorization, BEARER);
+  }
+  const list = backupListCall(h);
+  assert.ok(list, "a files.list GET was made");
+  const u = new URL(list.url);
+  assert.equal(u.searchParams.get("q"),
+    "appProperties has { key='cloudupBackup' and value='" + DEVICE + "' } and trashed = false");
+  assert.equal(u.searchParams.get("orderBy"), "createdTime desc");
+  assert.equal(u.searchParams.get("fields"), "files(id,createdTime)");
+  assert.equal(u.searchParams.get("pageSize"), "100");
+  assert.equal(list.opts.method, "get");
+  assert.equal(list.opts.headers.Authorization, BEARER);
+  assert.equal(list.opts.muteHttpExceptions, true);
+  const listIdx = h.fetchCalls.indexOf(list);
+  const sessionIdx = h.fetchCalls.findIndex((c) => c.url === UPLOAD_URL);
+  const patchIdx = h.fetchCalls
+    .map((c, i) => (c.opts && c.opts.method === "patch" ? i : -1))
+    .filter((i) => i >= 0);
+  assert.equal(patchIdx.length, 3);
+  assert.ok(listIdx < sessionIdx, "list runs before the session POST");
+  assert.ok(patchIdx.every((i) => i > listIdx && i < sessionIdx), "PATCHes run between list and session");
+
+  const h9 = setup();
+  h9.state.backupList = { status: 200, body: { files: backupFiles(9) } };
+  const r9 = h9.post(backupBody());
+  assert.equal(r9.body.pruned, 0);
+  assert.equal(h9.patchLog.length, 0);
+
+  const h10 = setup();
+  h10.state.backupList = { status: 200, body: { files: backupFiles(10) } };
+  const r10 = h10.post(backupBody());
+  assert.equal(r10.body.pruned, 1);
+  assert.deepEqual(h10.patchLog.map((p) => p.id), ["BACKUPFILE10"]);
+});
+
+test("B8 prune list failure is logged and ignored: ok with pruned 0 and no PATCH", () => {
+  const h = setup();
+  h.state.backupList = { status: 500, body: {} };
+  const r = h.post(backupBody());
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.pruned, 0);
+  assert.equal(h.patchLog.length, 0);
+  assert.ok(h.consoleErrors.length >= 1);
+  assert.equal(h.fetchCalls.filter((c) => c.url === UPLOAD_URL).length, 1);
+
+  const h2 = setup();
+  h2.state.backupListThrows = true;
+  const r2 = h2.post(backupBody());
+  assert.equal(r2.body.ok, true);
+  assert.equal(r2.body.pruned, 0);
+  assert.equal(h2.patchLog.length, 0);
+  assert.ok(h2.consoleErrors.length >= 1);
+
+  const h3 = setup();
+  h3.state.backupList = { status: 200, body: "not json" };
+  const r3 = h3.post(backupBody());
+  assert.equal(r3.body.ok, true);
+  assert.equal(r3.body.pruned, 0);
+  assert.equal(h3.patchLog.length, 0);
+});
+
+test("B9 prune counts only files actually trashed; failing PATCHes are logged and ignored", () => {
+  const h = setup();
+  h.state.backupList = { status: 200, body: { files: backupFiles(12) } };
+  h.patchStatus("BACKUPFILE10", 403);
+  h.patchStatus("BACKUPFILE11", 404);
+  const r = h.post(backupBody());
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.pruned, 1);
+  assert.equal(h.patchLog.length, 3);
+  assert.ok(h.consoleErrors.length >= 2);
+
+  const h2 = setup();
+  h2.state.backupList = { status: 200, body: { files: backupFiles(12) } };
+  h2.state.patchThrows = true;
+  const r2 = h2.post(backupBody());
+  assert.equal(r2.body.ok, true);
+  assert.equal(r2.body.pruned, 0);
+  assert.equal(h2.patchLog.length, 3);
+  assert.ok(h2.consoleErrors.length >= 1);
+
+  const h3 = setup();
+  h3.state.backupList = { status: 200, body: { files: [
+    ...backupFiles(9), { id: "../evil" }, null, { id: "short" }, { id: "BACKUPFILE12" }
+  ] } };
+  const r3 = h3.post(backupBody());
+  assert.equal(r3.body.ok, true);
+  assert.equal(r3.body.pruned, 1);
+  assert.deepEqual(h3.patchLog.map((p) => p.id), ["BACKUPFILE12"]);
+});
+
+test("B10 upload session non-200 is drive_<status>", () => {
+  for (const status of [403, 500]) {
+    const h = setup();
+    h.state.respond = (url) => (url === UPLOAD_URL
+      ? h.resOf(status, {})
+      : h.resOf(200, { files: [] }));
+    assert.deepEqual(h.post(backupBody()).body, { ok: false, error: "drive_" + status });
+  }
+});
+
+test("B11 a 200 session without a Location header is drive_200; lowercase location is accepted", () => {
+  const h = setup();
+  h.state.respond = (url) => (url === UPLOAD_URL
+    ? h.resOf(200, {}, {})
+    : h.resOf(200, { files: [] }));
+  assert.deepEqual(h.post(backupBody()).body, { ok: false, error: "drive_200" });
+
+  const h2 = setup();
+  h2.state.respond = (url) => (url === UPLOAD_URL
+    ? h.resOf(200, {}, { location: "https://upload.test/LOW" })
+    : h.resOf(200, { files: [] }));
+  const r2 = h2.post(backupBody());
+  assert.equal(r2.body.ok, true);
+  assert.equal(r2.body.uploadUrl, "https://upload.test/LOW");
+});
+
+test("B12 doPost dispatches backupStart; other spellings are bad_action; constants match the contract", () => {
+  const h = setup();
+  const r = h.post(backupBody());
+  assert.equal(r.body.ok, true);
+  const before = h.fetchCalls.length;
+  assert.deepEqual(h.post(backupBody({ action: "backupstart" })).body, { ok: false, error: "bad_action" });
+  assert.equal(h.fetchCalls.length, before);
+  assert.equal(vm.runInContext("BACKUP_FOLDER_NAME", h.ctx), BACKUP_FOLDER);
+  assert.equal(vm.runInContext("BACKUP_KEEP", h.ctx), 10);
+  assert.equal(vm.runInContext("BACKUP_MAX_SIZE", h.ctx), 209715200);
+  assert.equal(vm.runInContext("BACKUP_DEFAULT_NAME", h.ctx), "เครื่องนี้");
+  assert.equal(vm.runInContext("String(BACKUP_DEVICE_RE)", h.ctx), "/^[a-f0-9]{32}$/");
+});
+
+test("B13 a thrown error yields server and leaks nothing", () => {
+  const h = setup();
+  h.state.createThrows = true;
+  const r = h.post(backupBody());
+  assert.deepEqual(r.body, { ok: false, error: "server" });
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.consoleErrors.length, 1);
+  assert.ok(!r.text.includes(TOKEN));
+
+  const h2 = setup();
+  h2.state.respond = (url) => {
+    if (url === UPLOAD_URL) throw new Error("boom " + TOKEN);
+    return h2.resOf(200, { files: [] });
+  };
+  const r2 = h2.post(backupBody());
+  assert.deepEqual(r2.body, { ok: false, error: "server" });
+  assert.ok(!r2.text.includes(TOKEN));
+  assert.ok(!r2.text.includes("boom"));
+  assert.equal(h2.consoleErrors.length, 1);
 });

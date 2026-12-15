@@ -47,6 +47,10 @@ test("parseRoute: explicit features list overrides the registry", () => {
   assert.deepEqual(parseRoute("#/f/bills", feats), { name: "plan" });
 });
 
+test("parseRoute: account page", () => {
+  assert.deepEqual(parseRoute("#/account"), { name: "account" });
+});
+
 test("planGroups: order, titles and cards", () => {
   const groups = planGroups(feats);
   assert.deepEqual(groups.map((g) => g.key), ["upload", "plan", "note"]);
