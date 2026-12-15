@@ -1,5 +1,8 @@
 # Handoff
-Updated: 2026-12-16 02:10 (session b46947)
+Updated: 2026-12-16 03:45 (session b46947)
+
+## DONE 2026-12-16 03:45: empty-state add buttons (owner circled โน้ตด่วน "ยังไม่มีโน้ต เพิ่มเลย + เพิ่ม"), 06b7c86, sw v37 live
+- `planner/features/notes.js:233-234` text + "+ เพิ่ม" -> openAdd; `planner/features/savings.js:256` "+ เพิ่มเป้าหมาย" -> openGoalSheet(null); `planner/base.css` `.p-empty .p-btn` margin. Other features already had add buttons. Probe `C:\Users\U\kimi-work\cloudup-live\emptyprobe.mjs <base> <width> [shotDir]` 390/320 PASS.
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
