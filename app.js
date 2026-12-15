@@ -7,9 +7,9 @@
 import { CHUNK_SIZE, UPLOAD_ENDPOINT, ENDPOINT_PLACEHOLDER } from "./config.js";
 import { fileKey, appPropertiesFor } from "./drive.js";
 import { uploadFile } from "./uploader.js";
-import { startUpload, login, listFolder, fetchThumbs, getLink, trashFile } from "./server.js";
+import { startUpload, login, listFolder, fetchThumbs, getLink, trashFile, searchFiles, renameFiles } from "./server.js";
 import { resumeKey, fingerprint, readLedger, saveEntry, dropEntry, findMatch } from "./resume.js";
-import { createBrowser, errorText, formatSize as browseSize, fileKind } from "./browse.js";
+import { createBrowser, errorText, formatSize as browseSize, fileKind, viewItems, filterItems, tidyNames } from "./browse.js";
 import { createStore } from "./planner/store.js";
 import { FEATURES } from "./planner/registry.js";
 import { createPlanner, parseRoute } from "./planner/shell.js";
@@ -59,13 +59,21 @@ const els = {
   openFiles: $("open-files"),
   filesScreen: $("files-screen"),
   filesBack: $("files-back"),
+  filesLogoutTop: $("files-logout-top"),
   filesPath: $("files-path"),
+  filesTools: $("files-tools"),
+  filesSearchForm: $("files-search-form"),
+  filesSearch: $("files-search"),
+  filesOrganise: $("files-organise"),
+  filesOrganisePanel: $("files-organise-panel"),
+  filesTidy: $("files-tidy"),
   filesLogin: $("files-login"),
   filesPass: $("files-pass"),
   filesLoginBtn: $("files-login-btn"),
   filesError: $("files-error"),
   filesHint: $("files-hint"),
   filesStatus: $("files-status"),
+  filesUndo: $("files-undo"),
   filesEmpty: $("files-empty"),
   filesList: $("files-list"),
   filesMore: $("files-more"),
@@ -299,6 +307,8 @@ const api = {
     fetchThumbs({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, files, size }),
   link: (token, file) => getLink({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
   trash: (token, file) => trashFile({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, file }),
+  search: (token, q) => searchFiles({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, q }),
+  rename: (token, items) => renameFiles({ endpoint: state.endpoint, fetchFn: state.fetchFn, token, items }),
 };
 
 const storage = {
@@ -356,7 +366,17 @@ window.addEventListener("pointerup", () => {
 });
 let filesStarted = false;
 let uiReady = false;
-let lastItems = null;
+let lastThumbSource = null;
+let filterText = "";
+let organiseOpen = false;
+let undoItems = null;
+let undoKey = "";
+let undoTimer = 0;
+let tidyBusy = false;
+let undoBusy = false;
+const UNDO_MS = 30000;
+const sortChips = Array.from(document.querySelectorAll("#files-organise-panel [data-sort]"));
+const typeChips = Array.from(document.querySelectorAll("#files-organise-panel [data-type]"));
 
 // Planner shell: renders on its own routes; works before boot and while the
 // upload server is not configured (planner data stays on the phone).
@@ -520,6 +540,32 @@ function deleteButton(item) {
   return btn;
 }
 
+// Name without its 1..8 char extension, for the rename prompt.
+function splitExtension(name) {
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return { base: name, ext: "" };
+  const ext = name.slice(dot + 1);
+  if (ext.length < 1 || ext.length > 8) return { base: name, ext: "" };
+  return { base: name.slice(0, dot), ext: name.slice(dot) };
+}
+
+// R5: rename one file; the server keeps the extension.
+function requestRename(item) {
+  const { base, ext } = splitExtension(item.name);
+  const typed = window.prompt("ชื่อใหม่", base);
+  if (typed === null) return;
+  const nextBase = typed.trim();
+  if (!nextBase) return;
+  let nextName = nextBase;
+  if (ext && !nextBase.toLowerCase().endsWith(ext.toLowerCase())) nextName = nextBase + ext;
+  if (nextName === item.name) return;
+  browser.rename([{ id: item.id, t: item.t, name: nextName, oldName: item.name }]);
+}
+
+function renameButton(item) {
+  return actionButton("fitem-act-rename", "เปลี่ยนชื่อ", () => requestRename(item));
+}
+
 // The drag: pointer events on the body only, so the action buttons stay
 // tappable. A vertical start lets the page scroll (touch-action pan-y).
 function wireSwipe(li, body, actions) {
@@ -636,9 +682,10 @@ function wireSwipe(li, body, actions) {
   );
 }
 
-function buildRow(item) {
+function buildRow(item, opts = {}) {
+  const inSearch = opts.search === true;
   const li = document.createElement("li");
-  li.className = "fitem swipe";
+  li.className = inSearch ? "fitem swipe search" : "fitem swipe";
   li.dataset.id = item.id;
   const actions = document.createElement("div");
   actions.className = "fitem-actions";
@@ -646,6 +693,7 @@ function buildRow(item) {
   body.className = "fitem-body";
   li.append(actions, body);
   wireSwipe(li, body, actions);
+  if (item.kind !== "folder" && !inSearch) actions.append(renameButton(item));
   actions.append(hideButton(item), deleteButton(item));
   if (item.kind === "folder") {
     const openBtn = document.createElement("button");
@@ -687,7 +735,14 @@ function buildRow(item) {
   const size = document.createElement("span");
   size.className = "fitem-size";
   size.textContent = browseSize(item.size);
-  body.append(name, size);
+  if (inSearch) {
+    const path = document.createElement("span");
+    path.className = "fitem-path";
+    path.textContent = typeof item.path === "string" ? item.path : "";
+    body.append(name, path, size);
+  } else {
+    body.append(name, size);
+  }
 
   const link = browser.state.links.get(item.id);
   const url = link ? googleUrl(link.url) : "";
@@ -724,37 +779,184 @@ function buildToggle(hidden) {
   return li;
 }
 
+function buildSearchHead(search) {
+  const li = document.createElement("li");
+  li.className = "fsearch-head";
+  const text = document.createElement("p");
+  text.className = "fsearch-text";
+  text.textContent =
+    'ผลค้นหา "' + search.q + '" ' + search.items.length + " ไฟล์" + (search.more ? " (แสดง 100 แรก)" : "");
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.className = "fsearch-clear";
+  clear.textContent = "ล้างการค้นหา";
+  clear.addEventListener("click", () => {
+    if (els.filesSearch) els.filesSearch.value = "";
+    filterText = "";
+    browser.clearSearch();
+  });
+  li.append(text, clear);
+  return li;
+}
+
+function setStatus(text) {
+  if (!els.filesStatus) return;
+  els.filesStatus.textContent = text || "";
+  els.filesStatus.hidden = !text;
+}
+
+function clearUndo() {
+  undoItems = null;
+  undoKey = "";
+  if (undoTimer) {
+    clearTimeout(undoTimer);
+    undoTimer = 0;
+  }
+  if (els.filesUndo) els.filesUndo.hidden = true;
+}
+
+function startUndo(renamed) {
+  clearUndo();
+  undoItems = renamed.map((r) => ({ id: r.id, t: r.t, name: r.oldName, oldName: r.name }));
+  const stack = browser.state.stack;
+  undoKey = stack.length ? stack[stack.length - 1].id : "";
+  if (els.filesUndo) els.filesUndo.hidden = false;
+  undoTimer = setTimeout(() => {
+    undoTimer = 0;
+    undoItems = null;
+    undoKey = "";
+    if (els.filesUndo) els.filesUndo.hidden = true;
+  }, UNDO_MS);
+}
+
+// R4: load every page, preview the new names, confirm, then rename optimistically.
+async function requestTidy() {
+  if (tidyBusy) return;
+  tidyBusy = true;
+  if (els.filesTidy) els.filesTidy.disabled = true;
+  clearUndo();
+  setStatus("");
+  try {
+    const loaded = await browser.loadMore();
+    const s = browser.state;
+    if (!loaded || s.view !== "list" || s.search) return;
+    const top = s.stack[s.stack.length - 1];
+    const targets = tidyNames(s.items, top ? top.name : null);
+    if (targets.length === 0) {
+      setStatus("ชื่อไฟล์เป็นระเบียบอยู่แล้ว");
+      return;
+    }
+    const first = targets[0];
+    const yes = window.confirm(
+      "ตั้งชื่อใหม่ " + targets.length + ' ไฟล์ เช่น "' + first.oldName + '" → "' + first.name + '" ใช่ไหม?',
+    );
+    if (!yes) return;
+    const outcome = await browser.rename(targets);
+    if (outcome.auth) return;
+    if (outcome.renamed.length > 0) {
+      setStatus("ตั้งชื่อใหม่แล้ว " + outcome.renamed.length + " ไฟล์");
+      startUndo(outcome.renamed);
+    }
+  } finally {
+    tidyBusy = false;
+    if (els.filesTidy) els.filesTidy.disabled = false;
+  }
+}
+
+async function requestUndo() {
+  if (!undoItems || undoBusy) return;
+  const items = undoItems;
+  undoBusy = true;
+  clearUndo();
+  setStatus("");
+  try {
+    const outcome = await browser.rename(items);
+    if (outcome.auth) return;
+    if (outcome.renamed.length > 0) setStatus("เลิกทำแล้ว");
+  } finally {
+    undoBusy = false;
+  }
+}
+
 function renderFiles() {
   const s = browser.state;
   const onLogin = s.view === "login";
+  const searching = !onLogin && s.search !== null;
   els.filesLogin.hidden = !onLogin;
   els.filesPath.hidden = onLogin;
+  els.filesTools.hidden = onLogin;
   els.filesHint.hidden = onLogin;
   els.filesList.hidden = onLogin;
-  els.filesMore.hidden = onLogin || !s.nextPageToken;
+  els.filesMore.hidden = onLogin || searching || !s.nextPageToken;
   els.filesLogout.hidden = onLogin;
+  if (els.filesLogoutTop) els.filesLogoutTop.hidden = onLogin;
+
+  if (onLogin) {
+    filterText = "";
+    if (els.filesSearch && els.filesSearch.value) els.filesSearch.value = "";
+    if (undoItems || undoTimer) clearUndo();
+    setStatus("");
+  }
 
   els.filesPath.textContent = "อัปจากมือถือ" + s.stack.map((entry) => " / " + entry.name).join("");
-  els.filesError.textContent = s.error ? errorText(s.error) : "";
-  els.filesError.hidden = !s.error;
+  const errCode = (searching && s.search.error) || s.error;
+  els.filesError.textContent = errCode ? errorText(errCode) : "";
+  els.filesError.hidden = !errCode;
+
+  if (els.filesOrganise) {
+    const nonDefault = s.sort !== "newest" || s.type !== "all";
+    els.filesOrganise.textContent = nonDefault ? "จัดเรียง •" : "จัดเรียง";
+    els.filesOrganise.classList.toggle("is-on", nonDefault);
+    els.filesOrganise.setAttribute("aria-expanded", organiseOpen ? "true" : "false");
+  }
+  if (els.filesOrganisePanel) els.filesOrganisePanel.hidden = onLogin || !organiseOpen;
+  for (const chip of sortChips) chip.setAttribute("aria-pressed", chip.dataset.sort === s.sort ? "true" : "false");
+  for (const chip of typeChips) chip.setAttribute("aria-pressed", chip.dataset.type === s.type ? "true" : "false");
+  if (els.filesTidy) {
+    const hasFile = !onLogin && !searching && s.items.some((item) => item && item.kind === "file");
+    els.filesTidy.hidden = !hasFile;
+    els.filesTidy.disabled = tidyBusy;
+  }
+
+  const folderId = s.stack.length ? s.stack[s.stack.length - 1].id : "";
+  if (undoItems && undoKey !== folderId) {
+    clearUndo();
+    setStatus("");
+  }
 
   while (els.filesList.firstChild) els.filesList.removeChild(els.filesList.firstChild);
   openRow = null;
   let shown = 0;
-  for (const item of s.items) {
-    if (pendingTrash.has(item.id)) continue;
-    if (!s.showHidden && browser.isHidden(item.id)) continue;
-    els.filesList.append(buildRow(item));
-    shown += 1;
+  const isHiddenRow = (item) => !s.showHidden && browser.isHidden(item.id);
+  if (searching) {
+    els.filesList.append(buildSearchHead(s.search));
+    for (const item of s.search.items) {
+      if (!item || pendingTrash.has(item.id) || isHiddenRow(item)) continue;
+      els.filesList.append(buildRow(item, { search: true }));
+      shown += 1;
+    }
+  } else {
+    const rows = filterItems(viewItems(s.items, { sort: s.sort, type: s.type }), filterText);
+    for (const item of rows) {
+      if (pendingTrash.has(item.id) || isHiddenRow(item)) continue;
+      els.filesList.append(buildRow(item));
+      shown += 1;
+    }
   }
-  const hidden = onLogin ? 0 : browser.hiddenCount();
+  let hidden = 0;
+  if (!onLogin) {
+    hidden = searching
+      ? s.search.items.reduce((n, item) => n + (item && browser.isHidden(item.id) ? 1 : 0), 0)
+      : browser.hiddenCount();
+  }
   const toggle = !onLogin && (hidden > 0 || s.showHidden);
   if (toggle) els.filesList.append(buildToggle(hidden));
-  els.filesEmpty.hidden = onLogin || shown > 0 || toggle;
+  els.filesEmpty.hidden = onLogin || searching || s.busy || shown > 0 || toggle || s.items.length > 0;
 
-  if (s.items !== lastItems) {
-    lastItems = s.items;
-    if (!onLogin && s.items.length > 0) browser.loadThumbs();
+  const source = searching ? s.search.items : s.items;
+  if (source !== lastThumbSource) {
+    lastThumbSource = source;
+    if (!onLogin && source.length > 0) browser.loadThumbs();
   }
 }
 
@@ -1163,6 +1365,43 @@ if (els.filesBack) {
 
 if (els.filesMore) els.filesMore.addEventListener("click", () => browser.more());
 if (els.filesLogout) els.filesLogout.addEventListener("click", () => browser.logout());
+
+if (els.filesLogoutTop) {
+  els.filesLogoutTop.addEventListener("click", () => {
+    if (!window.confirm("ออกจากระบบใช่ไหม? ต้องใส่รหัสใหม่เพื่อดูไฟล์")) return;
+    clearUndo();
+    setStatus("");
+    browser.logout();
+  });
+}
+
+if (els.filesSearch) {
+  els.filesSearch.addEventListener("input", () => {
+    filterText = els.filesSearch.value;
+    renderFiles();
+  });
+}
+if (els.filesSearchForm) {
+  els.filesSearchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const q = els.filesSearch.value.trim();
+    if (!q) {
+      browser.clearSearch();
+      return;
+    }
+    browser.search(q);
+  });
+}
+if (els.filesOrganise) {
+  els.filesOrganise.addEventListener("click", () => {
+    organiseOpen = !organiseOpen;
+    renderFiles();
+  });
+}
+for (const chip of sortChips) chip.addEventListener("click", () => browser.setSort(chip.dataset.sort));
+for (const chip of typeChips) chip.addEventListener("click", () => browser.setType(chip.dataset.type));
+if (els.filesTidy) els.filesTidy.addEventListener("click", () => requestTidy());
+if (els.filesUndo) els.filesUndo.addEventListener("click", () => requestUndo());
 
 if (els.previewClose) els.previewClose.addEventListener("click", closePreview);
 if (els.preview) {

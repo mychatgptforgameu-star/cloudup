@@ -84,8 +84,45 @@
       </section>
 
       <section id="files-screen" hidden>
-        <button id="files-back" type="button">กลับ</button>
+        <div class="files-top">
+          <button id="files-back" type="button">กลับ</button>
+          <button id="files-logout-top" type="button" hidden>ออกจากระบบ</button>
+        </div>
         <p id="files-path"></p>
+        <div id="files-tools" hidden>
+          <form id="files-search-form" role="search">
+            <input
+              id="files-search"
+              type="search"
+              placeholder="ค้นหาชื่อไฟล์"
+              maxlength="60"
+              enterkeyhint="search"
+              aria-label="ค้นหาชื่อไฟล์"
+              autocapitalize="off"
+              spellcheck="false"
+            />
+            <button id="files-search-btn" type="submit">ค้นหา</button>
+          </form>
+          <div class="files-tool-row">
+            <button id="files-organise" type="button" aria-expanded="false">จัดเรียง</button>
+            <button id="files-tidy" type="button" hidden>ตั้งชื่อให้เป็นระเบียบ</button>
+          </div>
+          <div id="files-organise-panel" hidden>
+            <div class="chip-row" role="group">
+              <button class="chip" type="button" data-sort="newest" aria-pressed="true">ใหม่สุด</button>
+              <button class="chip" type="button" data-sort="oldest" aria-pressed="false">เก่าสุด</button>
+              <button class="chip" type="button" data-sort="name" aria-pressed="false">ชื่อ ก-ฮ</button>
+              <button class="chip" type="button" data-sort="size" aria-pressed="false">ใหญ่สุด</button>
+            </div>
+            <div class="chip-row" role="group">
+              <button class="chip" type="button" data-type="all" aria-pressed="true">ทั้งหมด</button>
+              <button class="chip" type="button" data-type="image" aria-pressed="false">รูป</button>
+              <button class="chip" type="button" data-type="video" aria-pressed="false">วิดีโอ</button>
+              <button class="chip" type="button" data-type="doc" aria-pressed="false">เอกสาร</button>
+              <button class="chip" type="button" data-type="other" aria-pressed="false">อื่นๆ</button>
+            </div>
+          </div>
+        </div>
         <form id="files-login">
           <input
             id="files-pass"
@@ -102,6 +139,7 @@
         <p id="files-error" role="alert" hidden></p>
         <p id="files-hint" hidden>ไฟล์ใหญ่ Google อาจถามยืนยันก่อนโหลด ให้กด Download anyway</p>
         <p id="files-status" role="status" hidden></p>
+        <button id="files-undo" type="button" hidden>เลิกทำ</button>
         <p id="files-empty" hidden>ยังไม่มีไฟล์</p>
         <ul id="files-list"></ul>
         <button id="files-more" type="button" hidden>โหลดเพิ่ม</button>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { login, listFolder, fetchThumbs, getLink } from "../server.js";
-import { TOKEN_KEY, LISTS_KEY, THUMBS_KEY, THUMB_BATCH, THUMB_SIZE, PREVIEW_SIZE, formatSize, chunk, errorText, fileKind, createBrowser } from "../browse.js";
+import { TOKEN_KEY, LISTS_KEY, THUMBS_KEY, VIEW_KEY, THUMB_BATCH, THUMB_SIZE, PREVIEW_SIZE, RENAME_BATCH, MAX_TIDY_FILES, formatSize, chunk, errorText, fileKind, typeWord, typeGroup, tidyNames, viewItems, filterItems, createBrowser } from "../browse.js";
 import { createFetch } from "../mock.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
@@ -32,7 +32,7 @@ function fakeStorage(initial = {}) {
 }
 
 function fakeApi(over = {}) {
-  const calls = { login: [], list: [], thumbs: [], link: [], trash: [] };
+  const calls = { login: [], list: [], thumbs: [], link: [], trash: [], search: [], rename: [] };
   const api = {
     login: async (password) => {
       calls.login.push([password]);
@@ -53,6 +53,14 @@ function fakeApi(over = {}) {
     trash: async (token, file) => {
       calls.trash.push([token, file]);
       return { ok: true, id: file.id };
+    },
+    search: async (token, q) => {
+      calls.search.push([token, q]);
+      return { ok: true, items: [], more: false };
+    },
+    rename: async (token, items) => {
+      calls.rename.push([token, items]);
+      return { ok: true, results: items.map((it) => ({ id: it.id, ok: true, name: it.name, oldName: it.name })) };
     },
     ...over,
   };
@@ -1145,4 +1153,702 @@ test("V7 logout before the timer fires makes it a no-op", async () => {
   await schedule.timers[0].fn();
   assert.equal(api.calls.list.length, before);
   assert.equal(browser.state.view, "login");
+});
+
+// --- T: type words, tidy names ----------------------------------------------
+
+test("T1 typeWord maps mimes to the contract's Thai words", () => {
+  assert.equal(typeWord("image/jpeg"), "รูป");
+  assert.equal(typeWord("image/svg+xml"), "รูป");
+  assert.equal(typeWord("video/mp4"), "วิดีโอ");
+  assert.equal(typeWord("audio/mpeg"), "เสียง");
+  assert.equal(typeWord("application/pdf"), "เอกสาร");
+  assert.equal(typeWord("text/plain"), "เอกสาร");
+  assert.equal(typeWord("application/msword"), "เอกสาร");
+  assert.equal(typeWord("application/vnd.openxmlformats-officedocument.wordprocessingml.document"), "เอกสาร");
+  assert.equal(typeWord("application/vnd.oasis.opendocument.spreadsheet"), "เอกสาร");
+  assert.equal(typeWord("application/vnd.google-apps.document"), "เอกสาร");
+  assert.equal(typeWord("application/vnd.google-apps.spreadsheet"), "เอกสาร");
+  assert.equal(typeWord("application/vnd.google-apps.folder"), "ไฟล์");
+  assert.equal(typeWord("application/octet-stream"), "ไฟล์");
+  assert.equal(typeWord(""), "ไฟล์");
+  assert.equal(typeWord(undefined), "ไฟล์");
+});
+
+test("T2 typeGroup: image, video, doc, other (audio + files)", () => {
+  assert.equal(typeGroup("image/png"), "image");
+  assert.equal(typeGroup("video/quicktime"), "video");
+  assert.equal(typeGroup("application/pdf"), "doc");
+  assert.equal(typeGroup("application/vnd.google-apps.document"), "doc");
+  assert.equal(typeGroup("audio/mpeg"), "other");
+  assert.equal(typeGroup("application/zip"), "other");
+});
+
+const tidyFile = (id, name, mimeType, created) => ({
+  id,
+  t: "t" + id,
+  name,
+  kind: "file",
+  mimeType,
+  size: 10,
+  hasThumb: false,
+  created,
+});
+
+test("T3 tidyNames orders by created asc, counters per (date,type), ext lowercased", () => {
+  const out = tidyNames([
+    tidyFile("c", "scan", "application/pdf", "2026-12-14T10:00:00.000Z"),
+    tidyFile("b", "Photo.JPG", "image/jpeg", "2026-12-14T09:00:00.000Z"),
+    tidyFile("a", "clip.MP4", "video/mp4", "2026-12-14T08:00:00.000Z"),
+    tidyFile("d", "Song.MP3", "audio/mpeg", "2026-12-14T11:00:00.000Z"),
+    tidyFile("e", "notes.TXT", "text/plain", "2026-12-14T12:00:00.000Z"),
+  ], "2026-12-14");
+  assert.deepEqual(out, [
+    { id: "a", t: "ta", name: "2026-12-14_วิดีโอ_001.mp4", oldName: "clip.MP4" },
+    { id: "b", t: "tb", name: "2026-12-14_รูป_001.jpg", oldName: "Photo.JPG" },
+    { id: "c", t: "tc", name: "2026-12-14_เอกสาร_001", oldName: "scan" },
+    { id: "d", t: "td", name: "2026-12-14_เสียง_001.mp3", oldName: "Song.MP3" },
+    { id: "e", t: "te", name: "2026-12-14_เอกสาร_002.txt", oldName: "notes.TXT" },
+  ]);
+});
+
+test("T4 tidyNames dates in Asia/Bangkok: 18:30Z is the next day", () => {
+  const out = tidyNames([
+    tidyFile("a", "late.jpg", "image/jpeg", "2026-12-13T18:30:00Z"),
+    tidyFile("b", "early.jpg", "image/jpeg", "2026-12-13T16:59:59Z"),
+  ], "x");
+  assert.deepEqual(out.map((x) => x.id), ["b", "a"]);
+  assert.deepEqual(out.map((x) => x.name), ["2026-12-13_รูป_001.jpg", "2026-12-14_รูป_001.jpg"]);
+});
+
+test("T5 tidyNames: null created goes last and uses the folder date or ไม่ทราบวัน", () => {
+  const items = [
+    tidyFile("n2", "b.jpg", "image/jpeg", null),
+    tidyFile("n1", "a.jpg", "image/jpeg", null),
+    tidyFile("d", "d.jpg", "image/jpeg", "2026-12-01T01:00:00Z"),
+  ];
+  const dated = tidyNames(items, "2026-12-15");
+  assert.deepEqual(dated.map((x) => x.id), ["d", "n1", "n2"]);
+  assert.deepEqual(dated.map((x) => x.name), [
+    "2026-12-01_รูป_001.jpg",
+    "2026-12-15_รูป_001.jpg",
+    "2026-12-15_รูป_002.jpg",
+  ]);
+  const unknown = tidyNames(items, "ทริป");
+  assert.deepEqual(unknown.map((x) => x.name), [
+    "2026-12-01_รูป_001.jpg",
+    "ไม่ทราบวัน_รูป_001.jpg",
+    "ไม่ทราบวัน_รูป_002.jpg",
+  ]);
+  assert.equal(tidyNames([tidyFile("x", "x.jpg", "image/jpeg", null)], null)[0].name, "ไม่ทราบวัน_รูป_001.jpg");
+  const missing = tidyFile("m", "m.png", "image/png", undefined);
+  delete missing.created;
+  assert.equal(tidyNames([missing], "2026-12-15")[0].name, "2026-12-15_รูป_001.png");
+});
+
+test("T6 tidyNames skips files already named right and keeps their counter", () => {
+  const items = [
+    tidyFile("a", "2026-12-14_รูป_001.jpg", "image/jpeg", "2026-12-14T01:00:00Z"),
+    tidyFile("b", "other.jpg", "image/jpeg", "2026-12-14T02:00:00Z"),
+  ];
+  assert.deepEqual(tidyNames(items, "f"), [
+    { id: "b", t: "tb", name: "2026-12-14_รูป_002.jpg", oldName: "other.jpg" },
+  ]);
+  assert.deepEqual(tidyNames([items[0]], "f"), []);
+});
+
+test("T7 tidyNames ignores folders and follows the extension rule", () => {
+  const items = [
+    { id: "F", t: "tf", name: "โฟลเดอร์", kind: "folder", mimeType: FOLDER_MIME, created: "2026-12-14T01:00:00Z" },
+    tidyFile("a", "noext", "image/png", "2026-12-14T01:00:00Z"),
+    tidyFile("b", "long.name.extension", "image/png", "2026-12-14T02:00:00Z"),
+    tidyFile("c", "trail.", "image/png", "2026-12-14T03:00:00Z"),
+    tidyFile("d", "Name.TIFF", "image/png", "2026-12-14T04:00:00Z"),
+  ];
+  const out = tidyNames(items, "f");
+  assert.deepEqual(out.map((x) => x.id), ["a", "b", "c", "d"]);
+  assert.deepEqual(out.map((x) => x.name), [
+    "2026-12-14_รูป_001",
+    "2026-12-14_รูป_002",
+    "2026-12-14_รูป_003",
+    "2026-12-14_รูป_004.tiff",
+  ]);
+});
+
+// --- VW: organise view -------------------------------------------------------
+
+test("V1 view defaults to newest/all and persists sort/type under cloudup.view.v1", () => {
+  const storage = fakeStorage();
+  const b1 = browserFor(fakeApi(), storage);
+  assert.equal(VIEW_KEY, "cloudup.view.v1");
+  assert.equal(b1.state.sort, "newest");
+  assert.equal(b1.state.type, "all");
+  b1.setSort("oldest");
+  b1.setType("video");
+  assert.deepEqual(JSON.parse(storage.map.get(VIEW_KEY)), { sort: "oldest", type: "video" });
+  const b2 = browserFor(fakeApi(), storage);
+  assert.equal(b2.state.sort, "oldest");
+  assert.equal(b2.state.type, "video");
+  const before = b2.changes();
+  b2.setSort("oldest");
+  assert.equal(b2.changes(), before, "same choice ticks nothing");
+  b2.setSort("bogus");
+  assert.equal(b2.state.sort, "oldest");
+});
+
+test("V2 bad view storage falls back to defaults and a throwing storage is ignored", () => {
+  const bad = fakeStorage({ [VIEW_KEY]: "{not json" });
+  assert.equal(browserFor(fakeApi(), bad).state.sort, "newest");
+  const wrong = fakeStorage({ [VIEW_KEY]: JSON.stringify({ sort: "bogus", type: "bogus" }) });
+  const b = browserFor(fakeApi(), wrong);
+  assert.equal(b.state.sort, "newest");
+  assert.equal(b.state.type, "all");
+  const throwing = {
+    getItem: () => {
+      throw new Error("blocked");
+    },
+    setItem: () => {
+      throw new Error("blocked");
+    },
+    removeItem: () => {},
+  };
+  const t = browserFor(fakeApi(), throwing);
+  t.setSort("name");
+  t.setType("image");
+  assert.equal(t.state.sort, "name");
+  assert.equal(t.state.type, "image");
+});
+
+const vItem = (id, name, over = {}) => ({
+  id,
+  t: "t" + id,
+  name,
+  kind: "file",
+  mimeType: "image/jpeg",
+  size: 10,
+  created: null,
+  ...over,
+});
+const vFolder = (id, name, over = {}) => ({
+  id,
+  t: "t" + id,
+  name,
+  kind: "folder",
+  mimeType: FOLDER_MIME,
+  size: null,
+  created: null,
+  ...over,
+});
+
+test("V3 viewItems keeps folders first and leaves server order for newest", () => {
+  const items = [
+    vItem("f1", "b.jpg", { created: "2026-12-14T01:00:00Z", size: 5 }),
+    vFolder("d1", "Z folder"),
+    vItem("f2", "a.jpg", { created: "2026-12-13T01:00:00Z", size: 50 }),
+    vFolder("d2", "A folder"),
+  ];
+  assert.deepEqual(viewItems(items, { sort: "newest", type: "all" }).map((i) => i.id), ["d1", "d2", "f1", "f2"]);
+  assert.deepEqual(items.map((i) => i.id), ["f1", "d1", "f2", "d2"], "input not mutated");
+  assert.deepEqual(viewItems(items).map((i) => i.id), ["d1", "d2", "f1", "f2"]);
+});
+
+test("V4 viewItems sorts by oldest, name, size with nulls last", () => {
+  const items = [
+    vItem("img2", "รูป 10.jpg", { mimeType: "image/jpeg", created: "2026-12-14T02:00:00Z", size: 20 }),
+    vItem("img1", "รูป 2.jpg", { mimeType: "image/jpeg", created: "2026-12-14T01:00:00Z", size: 100 }),
+    vItem("vid", "clip.mp4", { mimeType: "video/mp4", created: null, size: 500 }),
+    vItem("doc", "ก.pdf", { mimeType: "application/pdf", created: "2026-12-15T01:00:00Z", size: null }),
+    vItem("aud", "ข.mp3", { mimeType: "audio/mpeg", created: "2026-12-13T01:00:00Z", size: 7 }),
+    vFolder("d1", "ข folder"),
+    vFolder("d2", "ก folder"),
+  ];
+  assert.deepEqual(
+    viewItems(items, { sort: "oldest", type: "all" }).map((i) => i.id),
+    ["d1", "d2", "aud", "img1", "img2", "doc", "vid"],
+  );
+  assert.deepEqual(
+    viewItems(items, { sort: "name", type: "all" }).map((i) => i.id),
+    ["d2", "d1", "doc", "aud", "img1", "img2", "vid"],
+  );
+  assert.deepEqual(
+    viewItems(items, { sort: "size", type: "all" }).map((i) => i.id),
+    ["d1", "d2", "vid", "img1", "img2", "aud", "doc"],
+  );
+});
+
+test("V5 viewItems type filter keeps folders and groups audio and files as other", () => {
+  const items = [
+    vItem("img", "a.jpg", { mimeType: "image/jpeg" }),
+    vItem("vid", "b.mp4", { mimeType: "video/mp4" }),
+    vItem("doc", "c.pdf", { mimeType: "application/pdf" }),
+    vItem("aud", "d.mp3", { mimeType: "audio/mpeg" }),
+    vItem("zip", "e.zip", { mimeType: "application/zip" }),
+    vFolder("d1", "folder"),
+  ];
+  const ids = (type) => viewItems(items, { sort: "newest", type }).map((i) => i.id);
+  assert.deepEqual(ids("all"), ["d1", "img", "vid", "doc", "aud", "zip"]);
+  assert.deepEqual(ids("image"), ["d1", "img"]);
+  assert.deepEqual(ids("video"), ["d1", "vid"]);
+  assert.deepEqual(ids("doc"), ["d1", "doc"]);
+  assert.deepEqual(ids("other"), ["d1", "aud", "zip"]);
+});
+
+test("V6 filterItems matches case-insensitive NFC name contains and keeps display names", () => {
+  const items = [vItem("a", "IMG_001.JPG"), vItem("b", "ทริปเชียงใหม่.jpg"), vItem("c", "report.pdf")];
+  assert.deepEqual(filterItems(items, "").map((i) => i.id), ["a", "b", "c"]);
+  assert.deepEqual(filterItems(items, "img_").map((i) => i.id), ["a"]);
+  assert.deepEqual(filterItems(items, "เชียง").map((i) => i.id), ["b"]);
+  const decomposed = "ทริปเชียงใหม่".normalize("NFD");
+  assert.deepEqual(filterItems(items, decomposed).map((i) => i.id), ["b"]);
+  assert.equal(filterItems(items, "img_")[0].name, "IMG_001.JPG");
+  assert.equal(filterItems(items, "zzz").length, 0);
+});
+
+// --- S: server search --------------------------------------------------------
+
+test("S1 search trims q, sets busy, then stores items and more", async () => {
+  const gate = deferred();
+  const items = [
+    { ...fileItem("A"), path: "2026-12-14 / ไม่ระบุชื่อ" },
+  ];
+  const api = fakeApi({
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return gate.promise;
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const p = browser.search("  jpg  ");
+  assert.equal(browser.state.search.q, "jpg");
+  assert.equal(browser.state.search.busy, true);
+  assert.deepEqual(browser.state.search.items, []);
+  assert.deepEqual(api.calls.search, [[TOKEN, "jpg"]]);
+  gate.resolve({ ok: true, items, more: true });
+  await p;
+  assert.equal(browser.state.search.busy, false);
+  assert.equal(browser.state.search.q, "jpg");
+  assert.deepEqual(browser.state.search.items, items);
+  assert.equal(browser.state.search.more, true);
+  assert.equal(browser.state.search.error, null);
+});
+
+test("S2 empty q clears search and calls nothing", async () => {
+  const api = fakeApi();
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.search("   ");
+  assert.equal(browser.state.search, null);
+  assert.equal(api.calls.search.length, 0);
+});
+
+test("S3 clearSearch drops the search result and ticks", async () => {
+  const api = fakeApi({
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return { ok: true, items: [fileItem("A")], more: false };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.search("a");
+  assert.ok(browser.state.search);
+  const before = browser.changes();
+  browser.clearSearch();
+  assert.equal(browser.state.search, null);
+  assert.ok(browser.changes() > before);
+  browser.clearSearch();
+  assert.equal(browser.state.search, null);
+});
+
+test("S4 search errors: bad_query, network and auth", async () => {
+  const bad = fakeApi({ search: async () => ({ ok: false, error: "bad_query" }) });
+  const b1 = browserFor(bad, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await b1.start();
+  await b1.search("x");
+  assert.equal(b1.state.search.error, "bad_query");
+  assert.equal(b1.state.search.busy, false);
+  assert.equal(b1.state.view, "list");
+  assert.equal(b1.state.error, null);
+
+  const offline = fakeApi({
+    search: async () => {
+      throw new Error("offline");
+    },
+  });
+  const b2 = browserFor(offline, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await b2.start();
+  await b2.search("x");
+  assert.equal(b2.state.search.error, "network");
+  assert.equal(b2.state.view, "list");
+
+  const expired = fakeApi({ search: async () => ({ ok: false, error: "auth" }) });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const b3 = browserFor(expired, storage);
+  await b3.start();
+  await b3.search("x");
+  assert.equal(b3.state.view, "login");
+  assert.equal(b3.state.error, "auth");
+  assert.equal(b3.state.search, null);
+  assert.equal(storage.map.has(TOKEN_KEY), false);
+});
+
+test("S5 an older search answer is ignored after clear or a newer search", async () => {
+  const gates = [];
+  const api = fakeApi({
+    search: (token, q) => {
+      api.calls.search.push([token, q]);
+      const g = deferred();
+      gates.push(g);
+      return g.promise;
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const first = browser.search("one");
+  const second = browser.search("two");
+  gates[0].resolve({ ok: true, items: [fileItem("OLD")], more: false });
+  await first;
+  assert.equal(browser.state.search.q, "two");
+  gates[1].resolve({ ok: true, items: [fileItem("NEW")], more: false });
+  await second;
+  assert.deepEqual(browser.state.search.items.map((i) => i.id), ["NEW"]);
+  const third = browser.search("three");
+  browser.clearSearch();
+  gates[2].resolve({ ok: true, items: [fileItem("LATE")], more: false });
+  await third;
+  assert.equal(browser.state.search, null);
+});
+
+test("S6 search loads thumbs for its items and keeps cached ones", async () => {
+  const cached = "data:image/jpeg;base64,AAAA";
+  const api = fakeApi({
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return {
+        ok: true,
+        items: [
+          { ...fileItem("A", { hasThumb: true }), path: "x" },
+          { ...fileItem("B", { hasThumb: true }), path: "x" },
+        ],
+        more: false,
+      };
+    },
+    thumbs: async (token, files, size) => {
+      api.calls.thumbs.push([token, files, size]);
+      return { ok: true, thumbs: { B: "data:image/jpeg;base64,BBBB" } };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN, [THUMBS_KEY]: JSON.stringify({ A: cached }) }));
+  await browser.start();
+  await browser.search("x");
+  assert.equal(browser.state.thumbs.get("A"), cached);
+  await browser.loadThumbs();
+  assert.deepEqual(api.calls.thumbs.map((c) => c[1].map((f) => f.id)), [["B"]]);
+  assert.equal(browser.state.thumbs.get("B"), "data:image/jpeg;base64,BBBB");
+});
+
+test("S7 nav (open, up, logout) clears an active search", async () => {
+  const api = fakeApi({
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return { ok: true, items: [fileItem("A")], more: false };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.search("a");
+  await browser.open({ id: "F1", t: "t1", name: "sub" });
+  assert.equal(browser.state.search, null);
+  await browser.search("a");
+  await browser.up();
+  assert.equal(browser.state.search, null);
+  await browser.search("a");
+  browser.logout();
+  assert.equal(browser.state.search, null);
+});
+
+test("S8 trash works on a search row: leaves at once, comes back on failure", async () => {
+  const gate = deferred();
+  const item = { ...fileItem("A"), path: "x" };
+  let call = 0;
+  const api = fakeApi({
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return { ok: true, items: [item, { ...fileItem("B"), path: "x" }], more: false };
+    },
+    trash: async (token, file) => {
+      api.calls.trash.push([token, file]);
+      call += 1;
+      return call === 1 ? gate.promise : { ok: true, id: file.id };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.search("x");
+  const p = browser.trash(item);
+  assert.deepEqual(browser.state.search.items.map((i) => i.id), ["B"]);
+  gate.resolve({ ok: false, error: "not_found" });
+  assert.equal(await p, false);
+  assert.deepEqual(browser.state.search.items.map((i) => i.id), ["A", "B"]);
+  assert.equal(browser.state.error, "not_found");
+  assert.equal(await browser.trash(item), true);
+  assert.deepEqual(browser.state.search.items.map((i) => i.id), ["B"]);
+});
+
+// --- RN: rename --------------------------------------------------------------
+
+test("RN1 rename updates the rows at once and returns the old names for undo", async () => {
+  const gate = deferred();
+  const items = [fileItem("A", { name: "old.jpg" }), fileItem("B", { name: "b.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async (token, list) => {
+      api.calls.rename.push([token, list]);
+      return gate.promise;
+    },
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  const before = browser.state.items;
+  const p = browser.rename([{ id: "A", t: "tA", name: "new.jpg", oldName: "old.jpg" }]);
+  assert.notEqual(browser.state.items, before);
+  assert.equal(browser.state.items.find((i) => i.id === "A").name, "new.jpg");
+  assert.equal(before.find((i) => i.id === "A").name, "old.jpg", "old array untouched");
+  assert.deepEqual(api.calls.rename[0], [TOKEN, [{ id: "A", t: "tA", name: "new.jpg" }]]);
+  gate.resolve({ ok: true, results: [{ id: "A", ok: true, name: "new.jpg", oldName: "old.jpg" }] });
+  const out = await p;
+  assert.equal(out.ok, true);
+  assert.equal(out.auth, false);
+  assert.deepEqual(out.renamed, [{ id: "A", t: "tA", name: "new.jpg", oldName: "old.jpg" }]);
+  assert.equal(out.results.length, 1);
+  const cached = JSON.parse(storage.map.get(LISTS_KEY));
+  assert.equal(Object.prototype.hasOwnProperty.call(cached, ""), false, "folder cache dropped");
+});
+
+test("RN2 a failed item reverts to its old name and sets state.error, ok:false", async () => {
+  const items = [fileItem("A", { name: "a.jpg" }), fileItem("B", { name: "b.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async (token, list) => {
+      api.calls.rename.push([token, list]);
+      return {
+        ok: true,
+        results: [
+          { id: "A", ok: true, name: "A_NEW.jpg", oldName: "a.jpg" },
+          { id: "B", ok: false, error: "bad_name" },
+        ],
+      };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const out = await browser.rename([
+    { id: "A", t: "tA", name: "A_NEW.jpg", oldName: "a.jpg" },
+    { id: "B", t: "tB", name: "B_NEW.jpg", oldName: "b.jpg" },
+  ]);
+  assert.equal(out.ok, false);
+  assert.equal(browser.state.items.find((i) => i.id === "A").name, "A_NEW.jpg");
+  assert.equal(browser.state.items.find((i) => i.id === "B").name, "b.jpg");
+  assert.equal(browser.state.error, "bad_name");
+  assert.deepEqual(out.renamed.map((r) => r.id), ["A"]);
+  assert.equal(out.results[1].ok, false);
+  assert.equal(out.results[1].error, "bad_name");
+});
+
+test("RN2b a server-adjusted name replaces the optimistic one", async () => {
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items: [fileItem("A", { name: "a.jpg" })] });
+    },
+    rename: async (token, list) => {
+      api.calls.rename.push([token, list]);
+      return { ok: true, results: list.map((it) => ({ id: it.id, ok: true, name: it.name + ".jpg", oldName: "a.jpg" })) };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const out = await browser.rename([{ id: "A", t: "tA", name: "ทริป", oldName: "a.jpg" }]);
+  assert.equal(browser.state.items[0].name, "ทริป.jpg");
+  assert.equal(out.renamed[0].name, "ทริป.jpg");
+});
+
+test("RN3 rename sends batches of 60 in order", async () => {
+  const many = Array.from({ length: 125 }, (_, i) => fileItem("F" + i, { name: "n" + i + ".jpg" }));
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items: many });
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const entries = many.map((it, i) => ({ id: it.id, t: it.t, name: "t" + i + ".jpg", oldName: it.name }));
+  const out = await browser.rename(entries);
+  assert.equal(RENAME_BATCH, 60);
+  assert.deepEqual(api.calls.rename.map((c) => c[1].length), [60, 60, 5]);
+  assert.equal(api.calls.rename[0][1][0].id, "F0");
+  assert.equal(api.calls.rename[2][1][4].id, "F124");
+  assert.equal(out.renamed.length, 125);
+  assert.equal(browser.state.items[124].name, "t124.jpg");
+});
+
+test("RN4 a batch request that fails reverts every item of that batch", async () => {
+  const items = [fileItem("A", { name: "a.jpg" }), fileItem("B", { name: "b.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async () => {
+      throw new Error("offline");
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const out = await browser.rename([
+    { id: "A", t: "tA", name: "x.jpg", oldName: "a.jpg" },
+    { id: "B", t: "tB", name: "y.jpg", oldName: "b.jpg" },
+  ]);
+  assert.equal(out.ok, false);
+  assert.deepEqual(browser.state.items.map((i) => i.name), ["a.jpg", "b.jpg"]);
+  assert.equal(browser.state.error, "network");
+  assert.equal(out.renamed.length, 0);
+});
+
+test("RN5 an auth answer during rename logs out and returns auth", async () => {
+  const items = [fileItem("A", { name: "a.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async () => ({ ok: false, error: "auth" }),
+  });
+  const storage = fakeStorage({ [TOKEN_KEY]: TOKEN });
+  const browser = browserFor(api, storage);
+  await browser.start();
+  const out = await browser.rename([{ id: "A", t: "tA", name: "x.jpg", oldName: "a.jpg" }]);
+  assert.equal(out.auth, true);
+  assert.equal(browser.state.view, "login");
+  assert.equal(browser.state.error, "auth");
+  assert.equal(storage.map.has(TOKEN_KEY), false);
+});
+
+test("RN6 undo sends the old names back through the same rename action", async () => {
+  const items = [fileItem("A", { name: "a.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async (token, list) => {
+      api.calls.rename.push([token, list]);
+      return {
+        ok: true,
+        results: list.map((it) => ({ id: it.id, ok: true, name: it.name, oldName: it.name === "new.jpg" ? "a.jpg" : "new.jpg" })),
+      };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const out = await browser.rename([{ id: "A", t: "tA", name: "new.jpg", oldName: "a.jpg" }]);
+  const undo = out.renamed.map((r) => ({ id: r.id, t: r.t, name: r.oldName, oldName: r.name }));
+  assert.deepEqual(undo, [{ id: "A", t: "tA", name: "a.jpg", oldName: "new.jpg" }]);
+  await browser.rename(undo);
+  assert.deepEqual(api.calls.rename[1], [TOKEN, [{ id: "A", t: "tA", name: "a.jpg" }]]);
+  assert.equal(browser.state.items[0].name, "a.jpg");
+});
+
+test("RN7 a missing result row counts as a failed item", async () => {
+  const items = [fileItem("A", { name: "a.jpg" })];
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items });
+    },
+    rename: async () => ({ ok: true, results: [] }),
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  const out = await browser.rename([{ id: "A", t: "tA", name: "x.jpg", oldName: "a.jpg" }]);
+  assert.equal(out.ok, false);
+  assert.equal(browser.state.items[0].name, "a.jpg");
+  assert.equal(browser.state.error, "server");
+});
+
+test("RN8 rename also updates a row in the current search result", async () => {
+  const api = fakeApi({
+    list: async (token, folder, pageToken) => {
+      api.calls.list.push([token, folder, pageToken]);
+      return answer({ items: [] });
+    },
+    search: async (token, q) => {
+      api.calls.search.push([token, q]);
+      return { ok: true, items: [{ ...fileItem("S1", { name: "s.jpg" }), path: "x" }], more: false };
+    },
+  });
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  await browser.search("s");
+  await browser.rename([{ id: "S1", t: "tS1", name: "new.jpg", oldName: "s.jpg" }]);
+  assert.equal(browser.state.search.items[0].name, "new.jpg");
+});
+
+// --- L: loadMore for tidy names ---------------------------------------------
+
+test("L1 loadMore follows page tokens until none are left", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder, pageToken) => {
+    api.calls.list.push([token, folder, pageToken]);
+    if (pageToken === null) return answer({ items: [fileItem("A")], nextPageToken: "P2" });
+    if (pageToken === "P2") return answer({ items: [fileItem("B")], nextPageToken: "P3" });
+    return answer({ items: [fileItem("C")], nextPageToken: null });
+  };
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.loadMore(), true);
+  assert.deepEqual(api.calls.list.map((c) => c[2]), [null, "P2", "P3"]);
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A", "B", "C"]);
+  assert.equal(browser.state.nextPageToken, null);
+});
+
+test("L2 loadMore stops at the file cap", async () => {
+  const api = fakeApi();
+  let n = 0;
+  api.list = async (token, folder, pageToken) => {
+    api.calls.list.push([token, folder, pageToken]);
+    const page = ++n;
+    return answer({ items: [fileItem("F" + page + "a"), fileItem("F" + page + "b")], nextPageToken: "P" + (page + 1) });
+  };
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.loadMore(5), true);
+  assert.equal(MAX_TIDY_FILES, 500);
+  assert.equal(browser.state.items.length, 6);
+  assert.equal(api.calls.list.length, 3);
+});
+
+test("L3 loadMore stops on a failed page and keeps what it had", async () => {
+  const api = fakeApi();
+  api.list = async (token, folder, pageToken) => {
+    api.calls.list.push([token, folder, pageToken]);
+    if (pageToken === null) return answer({ items: [fileItem("A")], nextPageToken: "P2" });
+    if (pageToken === "P2") return { ok: false, error: "drive_500" };
+    return answer({ items: [fileItem("C")], nextPageToken: null });
+  };
+  const browser = browserFor(api, fakeStorage({ [TOKEN_KEY]: TOKEN }));
+  await browser.start();
+  assert.equal(await browser.loadMore(), false);
+  assert.equal(api.calls.list.length, 2);
+  assert.deepEqual(browser.state.items.map((i) => i.id), ["A"]);
+  assert.equal(browser.state.error, "drive_500");
 });

@@ -57,7 +57,8 @@ function setup(prelude = SECRET_LINE) {
     permStatus: 200,
     permThrows: false,
     delStatus: 204,
-    propGetsThrow: false
+    propGetsThrow: false,
+    driveQuery: null
   };
   const out = { text: null };
 
@@ -112,6 +113,10 @@ function setup(prelude = SECRET_LINE) {
         if (state.respond) return state.respond(url, opts);
         if (url.indexOf("https://www.googleapis.com/drive/v3/") === 0) {
           const method = (opts && opts.method) || "get";
+          if (state.driveQuery) {
+            const hit = state.driveQuery(url, opts);
+            if (hit) return hit;
+          }
           const permM = /\/files\/([^/?]+)\/permissions(?:\/([^/?]+))?/.exec(url);
           if (permM) {
             const fileId = decodeURIComponent(permM[1]);
@@ -130,7 +135,7 @@ function setup(prelude = SECRET_LINE) {
             });
             return resOf(state.permStatus, { id: "anyonePerm1", type: "anyone" });
           }
-          const patchM = /\/files\/([^/?]+)$/.exec(url);
+          const patchM = /\/files\/([^/?]+)(?:\?|$)/.exec(url);
           if (patchM && method === "patch") {
             const fileId = decodeURIComponent(patchM[1]);
             patchLog.push({
@@ -329,6 +334,14 @@ function setup(prelude = SECRET_LINE) {
     patchRoutes.set(id, { status, body });
   }
 
+  function postSearch(q, over = {}) {
+    return post({ action: "search", token: token(), q, ...over });
+  }
+
+  function postRename(items, over = {}) {
+    return post({ action: "rename", token: token(), items, ...over });
+  }
+
   return {
     ctx: sandbox,
     hash,
@@ -359,7 +372,10 @@ function setup(prelude = SECRET_LINE) {
     postThumbs,
     postLink,
     postTrash,
-    patchStatus
+    patchStatus,
+    postSearch,
+    postRename,
+    resOf
   };
 }
 
@@ -727,7 +743,7 @@ test("S2 the root lists its folders with tickets and the right Drive query", () 
   assert.ok(url.includes("q='" + root.id + "' in parents and trashed = false"));
   assert.ok(url.includes("orderBy=folder,createdTime desc"));
   assert.ok(url.includes("pageSize=60"));
-  assert.ok(url.includes("fields=nextPageToken,files(id,name,mimeType,size,hasThumbnail)"));
+  assert.ok(url.includes("fields=nextPageToken,files(id,name,mimeType,size,hasThumbnail,createdTime)"));
   assert.equal(h.fetchCalls[0].opts.headers.Authorization, "Bearer " + TOKEN);
   assert.ok(one.getId() && two.getId());
 });
@@ -1515,4 +1531,485 @@ test("U7 an oversize thumbnail is null and stores nothing", () => {
   const r = h.postThumbs([{ id: a, t: ticketOf(a) }]).body;
   assert.equal(r.thumbs[a], null);
   assert.equal(h.cachePuts.filter((x) => x.key === "th320_" + a).length, 0);
+});
+
+// --- list created (R1) ----------------------------------------------------
+
+test("L10 list items carry created from Drive createdTime, or null", () => {
+  const h = setup();
+  const root = h.seedRoot();
+  h.driveAnswer(root.id, 200, {
+    files: [
+      { id: "CREATED0001", name: "a.jpg", mimeType: "image/jpeg", size: "5", createdTime: "2026-12-14T08:15:00.000Z" },
+      { id: "CREATED0002", name: "b.jpg", mimeType: "image/jpeg" },
+      { id: "CREATED0003", name: "c", mimeType: FOLDER_MIME, createdTime: "2026-12-13T00:00:00.000Z" }
+    ]
+  });
+  const b = h.list().body;
+  assert.equal(b.items[0].created, "2026-12-14T08:15:00.000Z");
+  assert.equal(b.items[1].created, null);
+  assert.equal(b.items[2].created, "2026-12-13T00:00:00.000Z");
+  assert.equal(b.items[1].kind, "file");
+});
+
+// --- search ---------------------------------------------------------------
+
+const isFolderQuery = (dec) => dec.includes("mimeType = '" + FOLDER_MIME + "' and trashed = false");
+
+test("S1 search walks two day folders and a sender subfolder, files only, newest first, paths set", () => {
+  const h = setup();
+  const t = h.token();
+  const trashedRoot = h.seed("root", ROOT_NAME);
+  trashedRoot.trashed = true;
+  const root = h.seedRoot();
+  const day1 = h.seed(root.id, "2026-12-14");
+  const sender = h.seed(day1.id, "annis");
+  const day2 = h.seed(root.id, "2026-12-15");
+  const folderLog = [];
+  const fileLog = [];
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) {
+      folderLog.push(dec);
+      if (dec.includes("('" + root.id + "' in parents)")) {
+        return h.resOf(200, { files: [
+          { id: day1.id, name: "2026-12-14", parents: [root.id] },
+          { id: day2.id, name: "2026-12-15", parents: [root.id] }
+        ] });
+      }
+      if (dec.includes("'" + day1.id + "' in parents")) {
+        return h.resOf(200, { files: [{ id: sender.id, name: "annis", parents: [day1.id] }] });
+      }
+      return h.resOf(200, { files: [] });
+    }
+    fileLog.push(dec);
+    return h.resOf(200, { files: [
+      { id: "SRCHFILE001", name: "a.jpg", mimeType: "image/jpeg", size: "10", hasThumbnail: true, createdTime: "2026-12-14T08:15:00.000Z", parents: [day1.id] },
+      { id: "SRCHFILE002", name: "b.mp4", mimeType: "video/mp4", size: "20", hasThumbnail: false, createdTime: "2026-12-16T01:00:00.000Z", parents: [sender.id] },
+      { id: "SRCHFILE003", name: "c.pdf", mimeType: "application/pdf", createdTime: "2026-12-15T10:00:00.000Z", parents: [day2.id] },
+      { id: "SRCHFILE004", name: "folder.jpg", mimeType: FOLDER_MIME, createdTime: "2026-12-17T00:00:00.000Z", parents: [day1.id] }
+    ] });
+  };
+  const r = h.post({ action: "search", token: t, q: "jpg" });
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.more, false);
+  assert.deepEqual(r.body.items, [
+    { id: "SRCHFILE002", t: ticketOf("SRCHFILE002"), name: "b.mp4", kind: "file", mimeType: "video/mp4", size: 20, hasThumb: false, created: "2026-12-16T01:00:00.000Z", path: "2026-12-14 / annis" },
+    { id: "SRCHFILE003", t: ticketOf("SRCHFILE003"), name: "c.pdf", kind: "file", mimeType: "application/pdf", size: null, hasThumb: false, created: "2026-12-15T10:00:00.000Z", path: "2026-12-15" },
+    { id: "SRCHFILE001", t: ticketOf("SRCHFILE001"), name: "a.jpg", kind: "file", mimeType: "image/jpeg", size: 10, hasThumb: true, created: "2026-12-14T08:15:00.000Z", path: "2026-12-14" }
+  ]);
+  assert.equal(folderLog.length, 3);
+  assert.ok(folderLog[0].includes("q=mimeType = '" + FOLDER_MIME + "' and trashed = false and ('" + root.id + "' in parents)"));
+  assert.ok(folderLog[1].includes("('" + day1.id + "' in parents or '" + day2.id + "' in parents)"));
+  assert.ok(folderLog[2].includes("('" + sender.id + "' in parents)"));
+  assert.equal(fileLog.length, 1);
+  assert.ok(fileLog[0].includes("('" + root.id + "' in parents or '" + day1.id + "' in parents or '" + day2.id + "' in parents or '" + sender.id + "' in parents) and name contains 'jpg' and trashed = false and mimeType != '" + FOLDER_MIME + "'"));
+  assert.ok(fileLog[0].includes("pageSize=100"));
+  assert.ok(fileLog[0].includes("fields=nextPageToken,files(id,name,mimeType,size,hasThumbnail,createdTime,parents)"));
+  assert.deepEqual(h.cachePuts.filter((p) => p.key === "cloudup.tree").map((p) => p.ttl), [300]);
+  assert.equal(JSON.parse(h.cacheMap.get("cloudup.tree"))[0].id, root.id);
+});
+
+test("S2 search escapes backslash then quote in q and trims it", () => {
+  const h = setup();
+  const t = h.token();
+  h.seedRoot();
+  const fileLog = [];
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) return h.resOf(200, { files: [] });
+    fileLog.push({ url, dec });
+    return h.resOf(200, { files: [] });
+  };
+  const r = h.post({ action: "search", token: t, q: "  a'b\\c  " });
+  assert.deepEqual(r.body, { ok: true, items: [], more: false });
+  assert.equal(fileLog.length, 1);
+  assert.ok(fileLog[0].dec.includes("name contains 'a\\'b\\\\c' and trashed = false"));
+  assert.ok(fileLog[0].url.includes(encodeURIComponent("name contains 'a\\'b\\\\c'")));
+});
+
+test("S3 search bad_query (empty, 61 chars, non-string) and auth/not_configured, none fetch", () => {
+  const h0 = setup("");
+  assert.deepEqual(h0.post({ action: "search", token: "x", q: "a" }).body, { ok: false, error: "not_configured" });
+  const h = setup();
+  const t = h.token();
+  for (const q of ["", "   ", "a".repeat(61), 5, null, undefined, {}, ["a"]]) {
+    assert.deepEqual(h.post({ action: "search", token: t, q }).body, { ok: false, error: "bad_query" }, "q " + JSON.stringify(q));
+  }
+  assert.deepEqual(h.post({ action: "search", q: "" }).body, { ok: false, error: "auth" });
+  assert.deepEqual(h.post({ action: "search", token: "v1.9999999999999." + "a".repeat(64), q: "a" }).body, { ok: false, error: "auth" });
+  assert.equal(h.fetchCalls.length, 0);
+  // 60 chars and trimmed 1 char are accepted; no root folder answers empty without a fetch.
+  assert.deepEqual(h.post({ action: "search", token: t, q: "a".repeat(60) }).body, { ok: true, items: [], more: false });
+  assert.deepEqual(h.post({ action: "search", token: t, q: "  a  " }).body, { ok: true, items: [], more: false });
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.created.length, 0);
+});
+
+test("S4 search caps at 100 newest first and sets more when capped or a query has nextPageToken", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  const dayA = h.seed(root.id, "2026-12-14");
+  let mode = "many";
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) {
+      if (dec.includes("('" + root.id + "' in parents)")) {
+        return h.resOf(200, { files: [{ id: dayA.id, name: "2026-12-14", parents: [root.id] }] });
+      }
+      return h.resOf(200, { files: [] });
+    }
+    if (mode === "many") {
+      const files = [];
+      for (let i = 0; i < 105; i += 1) {
+        const id = "MANY" + String(i).padStart(6, "0");
+        files.push({
+          id, name: "f" + i + ".jpg", mimeType: "image/jpeg", size: "1",
+          createdTime: "2026-12-14T00:" + String(Math.floor(i / 60)).padStart(2, "0") + ":" + String(i % 60).padStart(2, "0") + ".000Z",
+          parents: [dayA.id]
+        });
+      }
+      return h.resOf(200, { files });
+    }
+    if (mode === "next") {
+      return h.resOf(200, {
+        files: [{ id: "NEXTFILE001", name: "n.jpg", mimeType: "image/jpeg", createdTime: "2026-12-14T00:00:01.000Z", parents: [dayA.id] }],
+        nextPageToken: "P2"
+      });
+    }
+    return h.resOf(200, { files: [{ id: "LASTFILE001", name: "l.jpg", mimeType: "image/jpeg", createdTime: "2026-12-14T00:00:01.000Z", parents: [dayA.id] }] });
+  };
+  const r1 = h.post({ action: "search", token: t, q: "f" }).body;
+  assert.equal(r1.ok, true);
+  assert.equal(r1.items.length, 100);
+  assert.equal(r1.more, true);
+  assert.equal(r1.items[0].id, "MANY000104");
+  assert.equal(r1.items[99].id, "MANY000005");
+  mode = "next";
+  const r2 = h.post({ action: "search", token: t, q: "n" }).body;
+  assert.equal(r2.items.length, 1);
+  assert.equal(r2.more, true);
+  mode = "last";
+  const r3 = h.post({ action: "search", token: t, q: "l" }).body;
+  assert.equal(r3.items.length, 1);
+  assert.equal(r3.more, false);
+});
+
+test("S5 a cached tree skips the folder walk; only file name queries are fetched", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  h.cacheMap.set("root_id", root.id);
+  h.cacheMap.set("cloudup.tree", JSON.stringify([
+    { id: root.id, path: "" },
+    { id: "DAY0000001", path: "2026-12-14" },
+    { id: "SND0000001", path: "2026-12-14 / annis" }
+  ]));
+  const queries = [];
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    queries.push(dec);
+    return h.resOf(200, { files: [
+      { id: "CACHEFILE1", name: "a.jpg", mimeType: "image/jpeg", createdTime: "2026-12-14T08:15:00.000Z", parents: ["SND0000001"] }
+    ] });
+  };
+  const r = h.post({ action: "search", token: t, q: "a" }).body;
+  assert.equal(r.ok, true);
+  assert.equal(r.items[0].path, "2026-12-14 / annis");
+  assert.equal(queries.length, 1);
+  assert.ok(!isFolderQuery(queries[0]));
+  assert.ok(queries[0].includes("('" + root.id + "' in parents or 'DAY0000001' in parents or 'SND0000001' in parents)"));
+  assert.equal(h.cachePuts.filter((p) => p.key === "cloudup.tree").length, 0);
+});
+
+test("S6 search queries parents in groups of at most 30", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  const kids = [];
+  for (let i = 0; i < 35; i += 1) {
+    kids.push({ id: "GROUPFOLD" + String(i).padStart(2, "0"), name: "g" + i, parents: [root.id] });
+  }
+  const folderQueries = [];
+  const fileQueries = [];
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) {
+      folderQueries.push(dec);
+      if (dec.includes("q=mimeType = '" + FOLDER_MIME + "' and trashed = false and ('" + root.id + "' in parents)")) {
+        return h.resOf(200, { files: kids });
+      }
+      return h.resOf(200, { files: [] });
+    }
+    fileQueries.push(dec);
+    return h.resOf(200, { files: [] });
+  };
+  const r = h.post({ action: "search", token: t, q: "a" }).body;
+  assert.equal(r.ok, true);
+  const parentsIn = (q) => (q.match(/ in parents/g) || []).length;
+  for (const q of folderQueries) assert.ok(parentsIn(q) <= 30, "folder group " + parentsIn(q));
+  assert.equal(folderQueries.length, 3);
+  assert.deepEqual(folderQueries.slice(1).map(parentsIn), [30, 5]);
+  assert.equal(fileQueries.length, 2);
+  assert.deepEqual(fileQueries.map(parentsIn), [30, 6]);
+});
+
+test("S7 search folder walk stops at depth 3 and never expands a depth-3 folder", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  const d1 = h.seed(root.id, "d1");
+  const d2 = h.seed(d1.id, "d2");
+  const d3 = h.seed(d2.id, "d3");
+  const folderLog = [];
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) {
+      folderLog.push(dec);
+      if (dec.includes("('" + root.id + "' in parents)")) {
+        return h.resOf(200, { files: [{ id: d1.id, name: "d1", parents: [root.id] }] });
+      }
+      if (dec.includes("'" + d1.id + "' in parents")) {
+        return h.resOf(200, { files: [{ id: d2.id, name: "d2", parents: [d1.id] }] });
+      }
+      if (dec.includes("'" + d2.id + "' in parents")) {
+        return h.resOf(200, { files: [{ id: d3.id, name: "d3", parents: [d2.id] }] });
+      }
+      return h.resOf(200, { files: [{ id: "D4FOLDER001", name: "d4", parents: [d3.id] }] });
+    }
+    return h.resOf(200, { files: [{ id: "DEEPFILE001", name: "deep.jpg", mimeType: "image/jpeg", createdTime: "2026-12-14T08:15:00.000Z", parents: [d3.id] }] });
+  };
+  const r = h.post({ action: "search", token: t, q: "deep" }).body;
+  assert.equal(r.ok, true);
+  assert.equal(r.items.length, 1);
+  assert.equal(r.items[0].path, "d1 / d2 / d3");
+  assert.equal(folderLog.length, 3);
+  assert.ok(!folderLog.some((q) => q.includes("'" + d3.id + "' in parents")));
+  assert.ok(!r.items.some((i) => i.id === "D4FOLDER001"));
+});
+
+test("S8 a tree whose JSON exceeds 90000 chars is not cached", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  const many = [];
+  for (let i = 0; i < 350; i += 1) {
+    many.push({ id: "BIGFOLDER" + String(i).padStart(4, "0"), name: "n".repeat(240) + i, parents: [root.id] });
+  }
+  h.state.driveQuery = (url) => {
+    const dec = decodeURIComponent(url);
+    if (isFolderQuery(dec)) {
+      if (dec.includes("('" + root.id + "' in parents)")) {
+        const m = /pageToken=P(\d+)/.exec(dec);
+        const start = m ? Number(m[1]) : 0;
+        const body = { files: many.slice(start, start + 100) };
+        if (start + 100 < many.length) body.nextPageToken = "P" + (start + 100);
+        return h.resOf(200, body);
+      }
+      return h.resOf(200, { files: [] });
+    }
+    return h.resOf(200, { files: [] });
+  };
+  const r = h.post({ action: "search", token: t, q: "a" }).body;
+  assert.equal(r.ok, true);
+  assert.equal(h.cachePuts.filter((p) => p.key === "cloudup.tree").length, 0);
+});
+
+test("S9 search Drive errors: folder walk 500 and name query 403 are drive_<status>; a throw is server", () => {
+  const h = setup();
+  const t = h.token();
+  const root = h.seedRoot();
+  h.state.driveQuery = (url) => {
+    if (isFolderQuery(decodeURIComponent(url))) return h.resOf(500, {});
+    return h.resOf(200, { files: [] });
+  };
+  assert.deepEqual(h.post({ action: "search", token: t, q: "a" }).body, { ok: false, error: "drive_500" });
+  assert.equal(h.cachePuts.filter((p) => p.key === "cloudup.tree").length, 0);
+  h.cacheMap.set("root_id", root.id);
+  h.cacheMap.set("cloudup.tree", JSON.stringify([{ id: root.id, path: "" }]));
+  h.state.driveQuery = () => h.resOf(403, {});
+  assert.deepEqual(h.post({ action: "search", token: t, q: "a" }).body, { ok: false, error: "drive_403" });
+  h.state.driveQuery = () => {
+    throw new Error("boom");
+  };
+  assert.deepEqual(h.post({ action: "search", token: t, q: "a" }).body, { ok: false, error: "server" });
+});
+
+// --- rename ---------------------------------------------------------------
+
+test("N1 rename sends one PATCH with the new name and appProperties.origName = the old name", () => {
+  const h = setup();
+  const t = h.token();
+  const id = "RENAMEFILE1";
+  h.fileOf(id, { name: "old name.jpg" });
+  const r = h.post({ action: "rename", token: t, items: [{ id, t: ticketOf(id), name: "2026-12-14_รูป_001" }] });
+  assert.deepEqual(r.body, { ok: true, results: [{ id, ok: true, name: "2026-12-14_รูป_001.jpg", oldName: "old name.jpg" }] });
+  assert.equal(h.patchLog.length, 1);
+  assert.equal(h.patchLog[0].id, id);
+  assert.equal(h.patchLog[0].payload, JSON.stringify({ name: "2026-12-14_รูป_001.jpg", appProperties: { origName: "old name.jpg" } }));
+  assert.equal(h.patchLog[0].contentType, "application/json");
+  assert.equal(h.patchLog[0].headers.Authorization, BEARER);
+  const getUrl = DRIVE + "/files/" + id + "?fields=" + encodeURIComponent("id,name,mimeType,trashed,appProperties");
+  const patchUrl = DRIVE + "/files/" + id + "?fields=" + encodeURIComponent("id,name");
+  assert.ok(h.fetchCalls.some((c) => c.url === getUrl && c.opts.method === "get"));
+  const patchCall = h.fetchCalls.find((c) => c.opts.method === "patch");
+  assert.equal(patchCall.url, patchUrl);
+  assert.equal(patchCall.opts.muteHttpExceptions, true);
+});
+
+test("N2 an existing appProperties.origName is kept; oldName is still the current name", () => {
+  const h = setup();
+  const t = h.token();
+  const id = "RENAMEFILE2";
+  h.fileOf(id, { name: "current.jpg", appProperties: { origName: "first ever.jpg" } });
+  const r = h.post({ action: "rename", token: t, items: [{ id, t: ticketOf(id), name: "new name" }] });
+  assert.equal(r.body.results[0].ok, true);
+  assert.equal(r.body.results[0].name, "new name.jpg");
+  assert.equal(r.body.results[0].oldName, "current.jpg");
+  assert.equal(JSON.parse(h.patchLog[0].payload).appProperties.origName, "first ever.jpg");
+});
+
+test("N3 rename keeps the old extension per the contract rules", () => {
+  const cases = [
+    ["IMG_1.JPG", "2026-12-14_รูป_001", "2026-12-14_รูป_001.JPG"],
+    ["IMG_1.JPG", "x.jpg", "x.jpg"],
+    ["noext", "renamed", "renamed"],
+    ["archive.tar.gz", "renamed", "renamed.gz"],
+    ["trailing.", "renamed", "renamed"],
+    ["a.123456789", "renamed", "renamed"],
+    ["notes.txt", "n.txt", "n.txt"],
+    ["photo.jpeg", "pic.PNG", "pic.PNG.jpeg"]
+  ];
+  cases.forEach(([oldName, wanted, expect], i) => {
+    const h = setup();
+    const t = h.token();
+    const id = "EXTFILE" + String(i).padStart(4, "0");
+    h.fileOf(id, { name: oldName });
+    const r = h.post({ action: "rename", token: t, items: [{ id, t: ticketOf(id), name: wanted }] });
+    assert.equal(r.body.results[0].ok, true, oldName + " -> " + wanted);
+    assert.equal(r.body.results[0].name, expect, oldName + " -> " + wanted);
+    assert.equal(r.body.results[0].oldName, oldName);
+    assert.equal(JSON.parse(h.patchLog[0].payload).name, expect);
+  });
+});
+
+test("N4 bad ticket, folder, root, trashed, missing and bad id are per-item errors; others still rename", () => {
+  const h = setup();
+  const t = h.token();
+  const rootId = "ROOT000001";
+  h.cacheMap.set("root_id", rootId);
+  const good1 = "GOODFILE001";
+  const badTicket = "BADTICKET01";
+  const folder = "FOLDER00001";
+  const trashed = "TRASHED0001";
+  const gone = "GONEFILE001";
+  const good2 = "GOODFILE002";
+  h.fileOf(good1, { name: "one.jpg" });
+  h.fileOf(badTicket, { name: "bt.jpg" });
+  h.fileOf(rootId, { name: ROOT_NAME, mimeType: FOLDER_MIME });
+  h.fileOf(folder, { name: "dir", mimeType: FOLDER_MIME });
+  h.fileOf(trashed, { name: "tr.jpg", trashed: true });
+  h.fileStatus(gone, 404, {});
+  h.fileOf(good2, { name: "two.jpg" });
+  const items = [
+    { id: good1, t: ticketOf(good1), name: "n1" },
+    { id: badTicket, t: "0".repeat(32), name: "n" },
+    { id: folder, t: ticketOf(folder), name: "n" },
+    { id: rootId, t: ticketOf(rootId), name: "n" },
+    { id: trashed, t: ticketOf(trashed), name: "n" },
+    { id: gone, t: ticketOf(gone), name: "n" },
+    { id: "../x", t: "t", name: "n" },
+    { id: good2, t: ticketOf(good2), name: "n2" },
+    { id: good1, t: ticketOf(good1), name: "n3" }
+  ];
+  const r = h.post({ action: "rename", token: t, items });
+  assert.deepEqual(r.body, { ok: true, results: [
+    { id: good1, ok: true, name: "n1.jpg", oldName: "one.jpg" },
+    { id: badTicket, ok: false, error: "not_found" },
+    { id: folder, ok: false, error: "not_found" },
+    { id: rootId, ok: false, error: "not_found" },
+    { id: trashed, ok: false, error: "not_found" },
+    { id: gone, ok: false, error: "not_found" },
+    { id: "../x", ok: false, error: "bad_id" },
+    { id: good2, ok: true, name: "n2.jpg", oldName: "two.jpg" },
+    { id: good1, ok: true, name: "n3.jpg", oldName: "one.jpg" }
+  ] });
+  assert.deepEqual(h.patchLog.map((p) => p.id), [good1, good2, good1]);
+  assert.ok(!h.fetchCalls.some((c) => c.url.indexOf(badTicket) !== -1));
+  assert.ok(!h.fetchCalls.some((c) => c.url.indexOf(rootId) !== -1));
+});
+
+test("N5 rename bad_items (0, 61, non-array), auth and not_configured with no fetch", () => {
+  const h0 = setup("");
+  assert.deepEqual(
+    h0.post({ action: "rename", token: "x", items: [{ id: "FILE000001", t: "t", name: "a" }] }).body,
+    { ok: false, error: "not_configured" }
+  );
+  const h = setup();
+  const t = h.token();
+  const one = { id: "FILE000001", t: ticketOf("FILE000001"), name: "a" };
+  const many = [];
+  for (let i = 0; i < 61; i += 1) {
+    const id = "FILE" + String(i).padStart(6, "0");
+    many.push({ id, t: ticketOf(id), name: "a" });
+  }
+  for (const items of [[], many, "x", null, undefined, {}, 5]) {
+    assert.deepEqual(h.post({ action: "rename", token: t, items }).body, { ok: false, error: "bad_items" }, JSON.stringify(items));
+  }
+  assert.deepEqual(h.post({ action: "rename", items: [one] }).body, { ok: false, error: "auth" });
+  assert.deepEqual(h.post({ action: "rename", token: "v1.9999999999999." + "a".repeat(64), items: [one] }).body, { ok: false, error: "auth" });
+  assert.equal(h.fetchCalls.length + h0.fetchCalls.length, 0);
+  assert.equal(h.patchLog.length, 0);
+});
+
+test("N6 rename bad_name for empty/cleaned-empty names, cleaned names are used, no fetch on bad_name", () => {
+  const h = setup();
+  const t = h.token();
+  const id = "BADNAMEF001";
+  h.fileOf(id, { name: "pic.jpg" });
+  for (const name of ["", "   ", "///", "\\:*?\"<>|", "\u0001\u0002", null, undefined]) {
+    const r = h.post({ action: "rename", token: t, items: [{ id, t: ticketOf(id), name }] });
+    assert.deepEqual(r.body, { ok: true, results: [{ id, ok: false, error: "bad_name" }] }, JSON.stringify(name));
+  }
+  assert.equal(h.fetchCalls.length, 0);
+  assert.equal(h.patchLog.length, 0);
+  const r2 = h.post({ action: "rename", token: t, items: [{ id, t: ticketOf(id), name: "  a/b:c   d  " }] });
+  assert.deepEqual(r2.body.results[0], { id, ok: true, name: "abc d.jpg", oldName: "pic.jpg" });
+  const id2 = "BADNAMEF002";
+  h.fileOf(id2, { name: "pic.JPG" });
+  const r3 = h.post({ action: "rename", token: t, items: [{ id: id2, t: ticketOf(id2), name: "x.JPG" }] });
+  assert.deepEqual(r3.body.results[0], { id: id2, ok: true, name: "x.JPG", oldName: "pic.JPG" });
+});
+
+test("N7 rename per-item drive_<status> on GET and PATCH; 404 on PATCH is not_found; a throw is server", () => {
+  const h = setup();
+  const t = h.token();
+  const a = "RENERRFILE1";
+  const b = "RENERRFILE2";
+  const c = "RENERRFILE3";
+  h.fileStatus(a, 500, {});
+  h.fileOf(b, { name: "b.jpg" });
+  h.patchStatus(b, 403);
+  h.fileOf(c, { name: "c.jpg" });
+  h.patchStatus(c, 404);
+  const r = h.post({ action: "rename", token: t, items: [
+    { id: a, t: ticketOf(a), name: "x" },
+    { id: b, t: ticketOf(b), name: "x" },
+    { id: c, t: ticketOf(c), name: "x" }
+  ] });
+  assert.deepEqual(r.body.results, [
+    { id: a, ok: false, error: "drive_500" },
+    { id: b, ok: false, error: "drive_403" },
+    { id: c, ok: false, error: "not_found" }
+  ]);
+  const h2 = setup();
+  const t2 = h2.token();
+  const d = "RENERRFILE4";
+  h2.fileOf(d);
+  h2.state.patchThrows = true;
+  assert.deepEqual(
+    h2.post({ action: "rename", token: t2, items: [{ id: d, t: ticketOf(d), name: "x" }] }).body,
+    { ok: false, error: "server" }
+  );
 });

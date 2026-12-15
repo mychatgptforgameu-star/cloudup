@@ -1,5 +1,5 @@
 # Handoff
-Updated: 2026-12-15 (session b46947)
+Updated: 2026-12-16 02:10 (session b46947)
 
 ## Status
 - Server: Apps Script `receiver/Code.js` (exec URL in `config.js` UPLOAD_ENDPOINT and `android/app/build.gradle.kts`): POST start -> Drive resumable URL; files land in the OWNER's Drive `อัปจากมือถือ/<yyyy-MM-dd>/<sender>` (blank name -> ไม่ระบุชื่อ, `receiver/Code.js:35`). Upload needs no login; viewing needs the password. Redeploy from PowerShell in `receiver\`: `clasp push -f`, `clasp update-deployment <id>`.
@@ -8,6 +8,11 @@ Updated: 2026-12-15 (session b46947)
 - Web LIVE https://mychatgptforgameu-star.github.io/cloudup/ = https://is.gd/upakat (permanent). No-login PWA, title "อัพข้อมูลขึ้นอากาศ", dogs+bunny backdrop `bg-dogs.webp` on the upload screen.
 - Android app `android/` DONE 12-12 (Kotlin/Compose/WorkManager, `builds/CloudUp-1.0.apk`, delivered via gofile, `builds/gofile-upload.json` gitignored, never print its token). Old title, no sender field/backdrop parity (owner not asked).
 - iOS app `ios/` built + CI green (run 48985921077); waits for Apple enrollment approval, then P14 steps (bundle id, ASC key, 4 secrets); first TestFlight upload needs the owner's OK.
+
+## DONE 2026-12-16: files-screen upgrades (owner: "1 ขอปุ่มล็อคเอ้า 2 ปุ่มค้นหา 3 ปุ่มจัดไฟล์ให้เป็นระเบียบ 4 ปุ่มตั้งชื่อไฟล์ให้เป็นระเบียบ"), sw v35, receiver @9 "v9 search + rename"
+- Contract `C:\Users\U\kimi-work\cloudup-tidy\CONTRACT.md` (Main readings, owner may change: top logout `#files-logout-top`; search box = instant filter of loaded rows + Enter/ค้นหา = server `search` over the upload tree (≤100, path line); จัดเรียง = sort/type chips, view only, localStorage `cloudup.view.v1`; ตั้งชื่อให้เป็นระเบียบ = `tidyNames` browse.js `<date>_<type>_<NNN>.<ext>`, confirm, optimistic, เลิกทำ 30 s; swipe เปลี่ยนชื่อ on file rows; server keeps `appProperties.origName`).
+- Code: `browse.js` typeWord/viewItems/filterItems/tidyNames, search/rename/loadMore; `app.js` requestTidy/requestUndo/requestRename/buildSearchHead; `receiver/Code.js` handleSearch_/walkTree_ (Drive query `or`, tree cache `cloudup.tree` 300 s), handleRename_/renameOne_ (token + ticket, refuses root/folders/trashed). Tests npm 399/0, receiver 123/0.
+- Probe `C:\Users\U\kimi-work\cloudup-live\tidyprobe.mjs <base> <width> [shotDir]` (fake server, all 4 features + first-tap rename) PASS at 390/320; shots `D:\work\_data\cloudup-art\shots-tidy`. NOT tested: real phone, real Drive search/rename (never rename the owner's real files for testing).
 
 ## Planner merge (owner 12-14: felt-craft planner, every menu works, "ใส่รวมจ๊ะ", Higgsfield unlimited)
 - Spec `planner/SPEC.md`. Routes: `#/plan` default grid (groups อัพขึ้นอากาศ / วางแผน / บันทึก), `#/f/<id>`, `#/calendar`, `#/notes`, `#/menu`, `#/upload` (old upload screen), `#files`.

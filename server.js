@@ -91,3 +91,14 @@ export async function getLink({ endpoint, fetchFn, token, file }) {
 export async function trashFile({ endpoint, fetchFn, token, file }) {
   return post({ endpoint, fetchFn, body: { action: "trash", token, id: file.id, t: file.t }, tag: "trash" });
 }
+
+/** Search file names across the upload tree. `q` is the raw query string. */
+export async function searchFiles({ endpoint, fetchFn, token, q }) {
+  return post({ endpoint, fetchFn, body: { action: "search", token, q }, tag: "search" });
+}
+
+/** Rename 1..60 files. `items` is `[{id, t, name}]`; only those keys are sent. */
+export async function renameFiles({ endpoint, fetchFn, token, items }) {
+  const picked = items.map(({ id, t, name }) => ({ id, t, name }));
+  return post({ endpoint, fetchFn, body: { action: "rename", token, items: picked }, tag: "rename" });
+}

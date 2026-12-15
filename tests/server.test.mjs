@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { startUpload, trashFile } from "../server.js";
+import { startUpload, trashFile, searchFiles, renameFiles } from "../server.js";
 
 const ENDPOINT = "https://script.google.com/macros/s/ABC/exec";
 const SESSION = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=U1";
@@ -116,4 +116,87 @@ test("trashFile throws trash:http_<status> on a non-2xx", async () => {
 test("trashFile throws trash:bad_response on bad JSON", async () => {
   const fetchFn = recorder(() => new Response("<html>", { status: 200 }));
   await assert.rejects(trashFile(trashArgs(fetchFn)), /trash:bad_response/);
+});
+
+const TOKEN = trashArgs(() => null).token;
+
+test("searchFiles posts the search body and resolves the JSON", async () => {
+  const fetchFn = recorder(() => json({ ok: true, items: [{ id: "F1", name: "a.jpg", path: "2026-12-14" }], more: false }));
+  const data = await searchFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, q: "jpg" });
+  assert.equal(data.ok, true);
+  assert.equal(data.items.length, 1);
+  assert.equal(fetchFn.calls.length, 1);
+  const call = fetchFn.calls[0];
+  assert.equal(call.url, ENDPOINT);
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.options.headers["Content-Type"], "text/plain;charset=utf-8");
+  assert.equal(call.options.redirect, "follow");
+  assert.deepEqual(JSON.parse(call.options.body), { action: "search", token: TOKEN, q: "jpg" });
+});
+
+test("searchFiles resolves an ok:false answer instead of throwing", async () => {
+  const fetchFn = recorder(() => json({ ok: false, error: "bad_query" }));
+  const data = await searchFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, q: "" });
+  assert.deepEqual(data, { ok: false, error: "bad_query" });
+});
+
+test("searchFiles throws search:http_<status> on a non-2xx", async () => {
+  const fetchFn = recorder(() => new Response("", { status: 503 }));
+  await assert.rejects(searchFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, q: "a" }), /^Error: search:http_503$/);
+});
+
+test("searchFiles throws search:bad_response on bad JSON", async () => {
+  const fetchFn = recorder(() => new Response("<html>", { status: 200 }));
+  await assert.rejects(searchFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, q: "a" }), /search:bad_response/);
+});
+
+test("renameFiles posts the rename body with only id, t and name per item", async () => {
+  const fetchFn = recorder(() => json({ ok: true, results: [{ id: "F1", ok: true, name: "b.jpg", oldName: "a.jpg" }] }));
+  const data = await renameFiles({
+    endpoint: ENDPOINT,
+    fetchFn,
+    token: TOKEN,
+    items: [
+      { id: "F1", t: "t1", name: "b.jpg", oldName: "a.jpg" },
+      { id: "F2", t: "t2", name: "d.jpg", oldName: "c.jpg" },
+    ],
+  });
+  assert.equal(data.ok, true);
+  assert.equal(data.results.length, 1);
+  assert.equal(fetchFn.calls.length, 1);
+  const call = fetchFn.calls[0];
+  assert.equal(call.url, ENDPOINT);
+  assert.equal(call.options.method, "POST");
+  assert.equal(call.options.headers["Content-Type"], "text/plain;charset=utf-8");
+  assert.equal(call.options.redirect, "follow");
+  assert.deepEqual(JSON.parse(call.options.body), {
+    action: "rename",
+    token: TOKEN,
+    items: [
+      { id: "F1", t: "t1", name: "b.jpg" },
+      { id: "F2", t: "t2", name: "d.jpg" },
+    ],
+  });
+});
+
+test("renameFiles resolves an ok:false answer instead of throwing", async () => {
+  const fetchFn = recorder(() => json({ ok: false, error: "bad_items" }));
+  const data = await renameFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, items: [{ id: "F1", t: "t1", name: "b.jpg" }] });
+  assert.deepEqual(data, { ok: false, error: "bad_items" });
+});
+
+test("renameFiles throws rename:http_<status> on a non-2xx", async () => {
+  const fetchFn = recorder(() => new Response("", { status: 500 }));
+  await assert.rejects(
+    renameFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, items: [{ id: "F1", t: "t1", name: "b.jpg" }] }),
+    /^Error: rename:http_500$/,
+  );
+});
+
+test("renameFiles throws rename:bad_response on bad JSON", async () => {
+  const fetchFn = recorder(() => new Response("<html>", { status: 200 }));
+  await assert.rejects(
+    renameFiles({ endpoint: ENDPOINT, fetchFn, token: TOKEN, items: [{ id: "F1", t: "t1", name: "b.jpg" }] }),
+    /rename:bad_response/,
+  );
 });

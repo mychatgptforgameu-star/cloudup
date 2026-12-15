@@ -13,6 +13,11 @@ export const THUMB_CACHE_MAX_CHARS = 60000;
 export const THUMB_BATCH = 20;
 export const THUMB_SIZE = 320;
 export const PREVIEW_SIZE = 1200;
+export const VIEW_KEY = "cloudup.view.v1";
+export const RENAME_BATCH = 60;
+export const MAX_TIDY_FILES = 500;
+export const SORT_KEYS = ["newest", "oldest", "name", "size"];
+export const TYPE_KEYS = ["all", "image", "video", "doc", "other"];
 // Drive makes video thumbs a while after upload: quiet re-lists of the same
 // folder, one per delay, while a listed picture or video still lacks a thumb.
 export const RETHUMB_DELAYS = [10000, 20000, 40000, 80000];
@@ -61,9 +66,157 @@ export function fileKind(mime) {
 }
 
 /**
+ * Thai type word for a file mime: รูป, วิดีโอ, เสียง, เอกสาร or ไฟล์.
+ * Used by the type chips and by the tidy-name rule (CONTRACT.md).
+ */
+export function typeWord(mime) {
+  if (typeof mime !== "string" || !mime) return "ไฟล์";
+  const m = mime.toLowerCase();
+  if (m.startsWith("image/")) return "รูป";
+  if (m.startsWith("video/")) return "วิดีโอ";
+  if (m.startsWith("audio/")) return "เสียง";
+  if (m === FOLDER_MIME) return "ไฟล์";
+  if (
+    m === "application/pdf" ||
+    m.startsWith("text/") ||
+    m.includes("msword") ||
+    m.includes("officedocument") ||
+    m.includes("opendocument") ||
+    m.startsWith("application/vnd.google-apps.")
+  ) {
+    return "เอกสาร";
+  }
+  return "ไฟล์";
+}
+
+/** Type-chip group of a mime: image, video, doc or other (เสียง + ไฟล์). */
+export function typeGroup(mime) {
+  const word = typeWord(mime);
+  if (word === "รูป") return "image";
+  if (word === "วิดีโอ") return "video";
+  if (word === "เอกสาร") return "doc";
+  return "other";
+}
+
+function createdMs(item) {
+  if (!item || typeof item.created !== "string" || !item.created) return null;
+  const t = Date.parse(item.created);
+  return Number.isFinite(t) ? t : null;
+}
+
+// Asia/Bangkok is UTC+7 all year (no DST).
+function bangkokDate(ms) {
+  return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+/** Lowercased extension of a name (text after the last "."), "" unless 1..8 chars. */
+function extOf(name) {
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return "";
+  const ext = name.slice(dot + 1);
+  if (ext.length < 1 || ext.length > 8) return "";
+  return ext.toLowerCase();
+}
+
+const VIEW_CMP = {
+  oldest(a, b) {
+    const ta = createdMs(a);
+    const tb = createdMs(b);
+    if (ta === null && tb === null) return 0;
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    return ta - tb;
+  },
+  name(a, b) {
+    return String((a && a.name) || "").localeCompare(String((b && b.name) || ""), "th", { numeric: true });
+  },
+  size(a, b) {
+    const sa = a && typeof a.size === "number" && Number.isFinite(a.size) ? a.size : null;
+    const sb = b && typeof b.size === "number" && Number.isFinite(b.size) ? b.size : null;
+    if (sa === null && sb === null) return 0;
+    if (sa === null) return 1;
+    if (sb === null) return -1;
+    return sb - sa;
+  },
+};
+
+/**
+ * The list as shown under a view `{sort, type}`: folders always first and
+ * never removed by the type filter; files filtered by type group and sorted.
+ * Returns a new array; the input is not changed.
+ */
+export function viewItems(items, view) {
+  const sort = view && SORT_KEYS.includes(view.sort) ? view.sort : "newest";
+  const type = view && TYPE_KEYS.includes(view.type) ? view.type : "all";
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const folders = [];
+  const files = [];
+  for (const item of list) {
+    if (item.kind === "folder" || item.mimeType === FOLDER_MIME) folders.push(item);
+    else if (type === "all" || typeGroup(item.mimeType) === type) files.push(item);
+  }
+  if (sort !== "newest") {
+    const cmp = VIEW_CMP[sort];
+    folders.sort(cmp);
+    files.sort(cmp);
+  }
+  return folders.concat(files);
+}
+
+/**
+ * Instant local filter: case-insensitive name contains, NFC-normalised.
+ * Empty text returns every item. Returns a new array.
+ */
+export function filterItems(items, text) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const needle = String(text == null ? "" : text).normalize("NFC").toLowerCase();
+  if (!needle) return list;
+  return list.filter((item) => String(item.name || "").normalize("NFC").toLowerCase().includes(needle));
+}
+
+/**
+ * Tidy-name targets per CONTRACT.md: `<yyyy-MM-dd>_<type>_<NNN>.<ext>` in
+ * created order (null last, then by name), counters per (date, type) from 001,
+ * Bangkok date. Returns only the files whose name changes:
+ * `[{id, t, name, oldName}]`.
+ */
+export function tidyNames(items, folderName) {
+  const files = (Array.isArray(items) ? items : []).filter(
+    (item) => item && item.kind === "file" && typeof item.name === "string",
+  );
+  if (files.length === 0) return [];
+  const ordered = files.slice().sort((a, b) => {
+    const ta = createdMs(a);
+    const tb = createdMs(b);
+    if (ta === null && tb === null) return a.name.localeCompare(b.name, "th");
+    if (ta === null) return 1;
+    if (tb === null) return -1;
+    if (ta !== tb) return ta - tb;
+    return a.name.localeCompare(b.name, "th");
+  });
+  const fallback =
+    typeof folderName === "string" && /^\d{4}-\d{2}-\d{2}$/.test(folderName) ? folderName : "ไม่ทราบวัน";
+  const counters = new Map();
+  const out = [];
+  for (const item of ordered) {
+    const ts = createdMs(item);
+    const date = ts === null ? fallback : bangkokDate(ts);
+    const word = typeWord(item.mimeType);
+    const key = date + "\n" + word;
+    const n = (counters.get(key) || 0) + 1;
+    counters.set(key, n);
+    const ext = extOf(item.name);
+    const target = `${date}_${word}_${String(n).padStart(3, "0")}${ext ? "." + ext : ""}`;
+    if (target === item.name) continue;
+    out.push({ id: item.id, t: item.t, name: target, oldName: item.name });
+  }
+  return out;
+}
+
+/**
  * Build the files-screen model.
  * `api` = { login(password), list(token, folder, pageToken), thumbs(token, files, size),
- * link(token, file), trash(token, file) };
+ * link(token, file), trash(token, file), search(token, q), rename(token, items) };
  * promises of the server's JSON; a rejection means a network failure.
  * `storage` = { getItem, setItem, removeItem } (localStorage shaped).
  * `onChange` runs after every state change.
@@ -77,6 +230,20 @@ export function createBrowser({
     if (t && typeof t.unref === "function") t.unref();
   },
 }) {
+  function readView() {
+    let parsed = null;
+    try {
+      const raw = storage.getItem(VIEW_KEY);
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch {
+      parsed = null;
+    }
+    const sort = parsed && SORT_KEYS.includes(parsed.sort) ? parsed.sort : "newest";
+    const type = parsed && TYPE_KEYS.includes(parsed.type) ? parsed.type : "all";
+    return { sort, type };
+  }
+
+  const initialView = readView();
   const state = {
     view: "login",
     busy: false,
@@ -87,6 +254,9 @@ export function createBrowser({
     thumbs: new Map(),
     links: new Map(),
     showHidden: false,
+    sort: initialView.sort,
+    type: initialView.type,
+    search: null,
   };
 
   // Large previews, per file id, for this page session. A pending request is
@@ -100,6 +270,8 @@ export function createBrowser({
   let token = null;
   // Answer guard: a folder load only lands while its number is the latest.
   let seq = 0;
+  // Answer guard for server searches, like `seq` for folder loads.
+  let searchSeq = 0;
   // S5: the newest-day prefetch runs once per login.
   let prefetched = false;
   // Index into RETHUMB_DELAYS; resets on every navigation.
@@ -273,12 +445,22 @@ export function createBrowser({
     }
   }
 
+  function writeView() {
+    try {
+      storage.setItem(VIEW_KEY, JSON.stringify({ sort: state.sort, type: state.type }));
+    } catch {
+      /* storage may be blocked: the view still applies for this session */
+    }
+  }
+
   function resetLists() {
     state.items = [];
     state.nextPageToken = null;
     state.thumbs = new Map();
     state.links = new Map();
     state.showHidden = false;
+    searchSeq += 1;
+    state.search = null;
   }
 
   function failAuth() {
@@ -287,6 +469,8 @@ export function createBrowser({
     clearCaches();
     prefetched = false;
     rethumbTry = 0;
+    searchSeq += 1;
+    state.search = null;
     state.view = "login";
     state.busy = false;
     state.error = "auth";
@@ -503,7 +687,8 @@ export function createBrowser({
   }
 
   async function loadThumbs() {
-    const wanted = state.items.filter(
+    const source = state.search ? state.search.items : state.items;
+    const wanted = source.filter(
       (item) => item && item.kind === "file" && item.hasThumb && !state.thumbs.has(item.id),
     );
     if (wanted.length === 0) return;
@@ -603,8 +788,11 @@ export function createBrowser({
     state.error = null;
     const at = state.items.findIndex((entry) => entry.id === item.id);
     const row = at >= 0 ? state.items[at] : null;
+    const sAt = state.search ? state.search.items.findIndex((entry) => entry && entry.id === item.id) : -1;
+    const sRow = sAt >= 0 ? state.search.items[sAt] : null;
     const link = state.links.get(item.id);
     if (row) state.items = state.items.filter((entry) => entry.id !== item.id);
+    if (sRow) state.search = { ...state.search, items: state.search.items.filter((entry) => entry.id !== item.id) };
     state.links.delete(item.id);
     tick();
     const putBack = () => {
@@ -613,6 +801,11 @@ export function createBrowser({
         items.splice(Math.min(at, items.length), 0, row);
         state.items = items;
         if (link) state.links.set(item.id, link);
+      }
+      if (sRow && state.search && !state.search.items.some((entry) => entry.id === item.id)) {
+        const list = state.search.items.slice();
+        list.splice(Math.min(sAt, list.length), 0, sRow);
+        state.search = { ...state.search, items: list };
       }
     };
     let answer;
@@ -638,6 +831,167 @@ export function createBrowser({
     dropCachedList(item.id); // a trashed folder's own cached listing
     tick();
     return true;
+  }
+
+  // --- server search --------------------------------------------------------
+  // state.search is null or {q, items, more, busy, error}. While it is set
+  // the screen shows its items instead of the folder listing.
+  async function search(raw) {
+    const q = String(raw == null ? "" : raw).trim();
+    const mine = ++searchSeq;
+    state.error = null;
+    if (!q) {
+      state.search = null;
+      tick();
+      return;
+    }
+    state.search = { q, items: [], more: false, busy: true, error: null };
+    tick();
+    let answer;
+    try {
+      answer = await api.search(token, q);
+    } catch {
+      if (mine !== searchSeq) return;
+      state.search = { q, items: [], more: false, busy: false, error: "network" };
+      tick();
+      return;
+    }
+    if (mine !== searchSeq) return;
+    if (!answer || answer.ok === false) {
+      const code = (answer && answer.error) || "server";
+      if (code === "auth") {
+        failAuth();
+        return;
+      }
+      state.search = { q, items: [], more: false, busy: false, error: code };
+      tick();
+      return;
+    }
+    const items = Array.isArray(answer.items) ? answer.items : [];
+    hydrateThumbs(items);
+    state.search = { q, items, more: answer.more === true, busy: false, error: null };
+    tick();
+  }
+
+  function clearSearch() {
+    if (state.search === null) return;
+    searchSeq += 1;
+    state.search = null;
+    tick();
+  }
+
+  // --- organise view (localStorage: cloudup.view.v1) ------------------------
+  function setSort(key) {
+    if (!SORT_KEYS.includes(key) || state.sort === key) return;
+    state.sort = key;
+    writeView();
+    tick();
+  }
+
+  function setType(key) {
+    if (!TYPE_KEYS.includes(key) || state.type === key) return;
+    state.type = key;
+    writeView();
+    tick();
+  }
+
+  // Loads the remaining pages of the open folder (tidy names) up to `maxFiles`
+  // files. Resolves true when every page loaded (or the cap was reached) and
+  // false when a page failed or the view changed.
+  async function loadMore(maxFiles = MAX_TIDY_FILES) {
+    const countFiles = () => state.items.reduce((n, item) => n + (item && item.kind === "file" ? 1 : 0), 0);
+    while (state.nextPageToken && state.view === "list" && countFiles() < maxFiles) {
+      const before = state.nextPageToken;
+      const answer = await loadPage(topFolder(), before, true);
+      if (!answer) return false;
+      if (state.nextPageToken === before) break;
+    }
+    return state.view === "list";
+  }
+
+  // --- rename (optimistic) ---------------------------------------------------
+  // `entries` = [{id, t, name, oldName?}]. Rows change at once; sent in batches
+  // of 60; a failed item reverts to its old name and sets state.error.
+  // Returns {ok, auth, results, renamed}; renamed lists the successful ones
+  // ({id, t, name, oldName}) for the undo action.
+  function setNames(updates) {
+    const map = new Map(updates.map((entry) => [entry.id, entry.name]));
+    if (state.items.some((item) => item && map.has(item.id))) {
+      state.items = state.items.map((item) =>
+        item && map.has(item.id) && item.name !== map.get(item.id) ? { ...item, name: map.get(item.id) } : item,
+      );
+    }
+    if (state.search && state.search.items.some((item) => item && map.has(item.id))) {
+      state.search = {
+        ...state.search,
+        items: state.search.items.map((item) =>
+          item && map.has(item.id) && item.name !== map.get(item.id) ? { ...item, name: map.get(item.id) } : item,
+        ),
+      };
+    }
+  }
+
+  async function rename(entries) {
+    const list = (Array.isArray(entries) ? entries : []).filter((e) => e && e.id && typeof e.name === "string");
+    if (list.length === 0) return { ok: true, auth: false, results: [], renamed: [] };
+    state.error = null;
+    const current = new Map();
+    for (const item of state.items.concat(state.search ? state.search.items : [])) {
+      if (item && item.id && !current.has(item.id)) current.set(item.id, item.name);
+    }
+    const oldNames = new Map();
+    for (const entry of list) {
+      const fallback = current.has(entry.id) ? current.get(entry.id) : "";
+      oldNames.set(entry.id, typeof entry.oldName === "string" ? entry.oldName : fallback);
+    }
+    setNames(list.map((entry) => ({ id: entry.id, name: entry.name })));
+    tick();
+    const results = [];
+    const renamed = [];
+    for (const batch of chunk(list, RENAME_BATCH)) {
+      let answer;
+      try {
+        answer = await api.rename(token, batch.map(({ id, t, name }) => ({ id, t, name })));
+      } catch {
+        answer = { ok: false, error: "network" };
+      }
+      if (!answer || answer.ok === false) {
+        const code = (answer && answer.error) || "server";
+        if (code === "auth") {
+          failAuth();
+          return { ok: false, auth: true, results, renamed: [] };
+        }
+        setNames(batch.map((entry) => ({ id: entry.id, name: oldNames.get(entry.id) })));
+        state.error = state.error || code;
+        for (const entry of batch) {
+          const oldName = oldNames.get(entry.id);
+          results.push({ id: entry.id, t: entry.t, ok: false, error: code, name: oldName, oldName });
+        }
+        tick();
+        continue;
+      }
+      const rows = Array.isArray(answer.results) ? answer.results : [];
+      batch.forEach((entry, i) => {
+        const row = rows[i];
+        const oldName = oldNames.get(entry.id);
+        if (row && row.ok === true) {
+          const finalName = typeof row.name === "string" && row.name ? row.name : entry.name;
+          const replyOld = typeof row.oldName === "string" && row.oldName ? row.oldName : oldName;
+          if (finalName !== entry.name) setNames([{ id: entry.id, name: finalName }]);
+          results.push({ id: entry.id, t: entry.t, ok: true, name: finalName, oldName: replyOld });
+          renamed.push({ id: entry.id, t: entry.t, name: finalName, oldName: replyOld });
+        } else {
+          const code = (row && row.error) || "server";
+          setNames([{ id: entry.id, name: oldName }]);
+          state.error = state.error || code;
+          results.push({ id: entry.id, t: entry.t, ok: false, error: code, name: oldName, oldName });
+        }
+      });
+      tick();
+    }
+    if (renamed.length > 0) dropCachedList(folderKey(topFolder()));
+    tick();
+    return { ok: results.every((r) => r.ok), auth: false, results, renamed };
   }
 
   function logout() {
@@ -667,6 +1021,12 @@ export function createBrowser({
     preview,
     getLink,
     trash,
+    search,
+    clearSearch,
+    setSort,
+    setType,
+    loadMore,
+    rename,
     isHidden,
     hide,
     unhide,

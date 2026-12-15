@@ -27,6 +27,12 @@
  *   POST {"action":"link", "token":..., "id":..., "t":...}
  *     -> {"ok":true,"url":<webContentLink>,"name":<string>,"size":<number null>,"expiresAt":<ms null>}
  *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_id"|"not_found"|"no_download"|"drive_<status>"|"server"}
+ *   POST {"action":"search", "token":..., "q":...}
+ *     -> {"ok":true,"items":[Item],"more":<bool>}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_query"|"drive_<status>"|"server"}
+ *   POST {"action":"rename", "token":..., "items":[{"id":...,"t":...,"name":...} x 1..60]}
+ *     -> {"ok":true,"results":[{id,ok:true,name,oldName}|{id,ok:false,error}]}
+ *     -> {"ok":false,"error":"not_configured"|"auth"|"bad_items"|"server"}
  */
 
 const ROOT_FOLDER_NAME = "อัปจากมือถือ";
@@ -64,6 +70,17 @@ const ROOT_ID_KEY = "root_id";
 const THUMB_LIST_PREFIX = "th320_";
 const CACHE_TTL_SEC = 21600;
 const THUMB_CACHE_MAX_CHARS = 95000;
+const SEARCH_Q_MAX = 60;
+const SEARCH_MAX_ITEMS = 100;
+const SEARCH_MAX_FOLDERS = 500;
+const SEARCH_MAX_DEPTH = 3;
+const SEARCH_GROUP = 30;
+const TREE_KEY = "cloudup.tree";
+const TREE_TTL_SEC = 300;
+const TREE_MAX_CHARS = 90000;
+const RENAME_MAX = 60;
+const RENAME_NAME_MAX = 120;
+const EXT_MAX = 8;
 
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -105,6 +122,12 @@ function doPost(e) {
     }
     if (body.action === "trash") {
       return handleTrash_(body);
+    }
+    if (body.action === "search") {
+      return handleSearch_(body);
+    }
+    if (body.action === "rename") {
+      return handleRename_(body);
     }
     return jsonOut({ ok: false, error: "bad_action" });
   } catch (err) {
@@ -325,7 +348,7 @@ function listPayload_(secret, id, pageToken) {
   let url = DRIVE_API + "/files?q=" + enc("'" + id + "' in parents and trashed = false") +
     "&orderBy=" + enc("folder,createdTime desc") +
     "&pageSize=" + PAGE_SIZE +
-    "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail)");
+    "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail,createdTime)");
   if (pageToken !== null) {
     url += "&pageToken=" + enc(pageToken);
   }
@@ -349,7 +372,8 @@ function listPayload_(secret, id, pageToken) {
       size: !folder && f.size !== undefined && f.size !== null && isFinite(Number(f.size))
         ? Number(f.size)
         : null,
-      hasThumb: !folder && f.hasThumbnail === true
+      hasThumb: !folder && f.hasThumbnail === true,
+      created: typeof f.createdTime === "string" && f.createdTime ? f.createdTime : null
     };
   });
   return {
@@ -742,6 +766,352 @@ function handleTrash_(body) {
     console.error(err);
   }
   return jsonOut({ ok: true, id: id });
+}
+
+/** Escape a Drive query string literal: backslash first, then quote. */
+function escapeQ_(s) {
+  return String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+}
+
+/** Root folder id for search: cached id, else the by-name lookup (trashed skipped). */
+function searchRootId_() {
+  const id = cachedRootId_();
+  if (id) {
+    return id;
+  }
+  const it = DriveApp.getRootFolder().getFoldersByName(ROOT_FOLDER_NAME);
+  while (it.hasNext()) {
+    const f = it.next();
+    if (f.isTrashed()) {
+      continue;
+    }
+    const fresh = f.getId();
+    cacheRootId_(fresh);
+    return fresh;
+  }
+  return null;
+}
+
+/** The cached folder tree for rootId, or null on miss, bad JSON or another root. */
+function readTree_(rootId) {
+  try {
+    const raw = CacheService.getScriptCache().get(TREE_KEY);
+    if (typeof raw !== "string" || !raw) {
+      return null;
+    }
+    const tree = JSON.parse(raw);
+    if (!Array.isArray(tree) || tree.length === 0 || !tree[0] || tree[0].id !== rootId) {
+      return null;
+    }
+    return tree;
+  } catch (err) {
+    return null;
+  }
+}
+
+/** Cache the tree for TREE_TTL_SEC unless its JSON is over TREE_MAX_CHARS. Never throws. */
+function writeTree_(tree) {
+  try {
+    const raw = JSON.stringify(tree);
+    if (raw.length <= TREE_MAX_CHARS) {
+      CacheService.getScriptCache().put(TREE_KEY, raw, TREE_TTL_SEC);
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+/**
+ * BFS the folders under rootId: at most SEARCH_MAX_DEPTH levels, SEARCH_MAX_FOLDERS
+ * entries (root included). Returns {ok:true, tree:[{id, path}]} or {ok:false, error}.
+ */
+function walkTree_(rootId) {
+  const enc = encodeURIComponent;
+  const tree = [{ id: rootId, path: "" }];
+  let level = [{ id: rootId, path: "" }];
+  for (let depth = 0; depth < SEARCH_MAX_DEPTH && level.length > 0; depth++) {
+    if (tree.length >= SEARCH_MAX_FOLDERS) {
+      break;
+    }
+    const next = [];
+    for (let i = 0; i < level.length; i += SEARCH_GROUP) {
+      const group = level.slice(i, i + SEARCH_GROUP);
+      let pageToken = null;
+      do {
+        const q = "mimeType = '" + FOLDER_MIME + "' and trashed = false and (" +
+          group.map(function (p) { return "'" + p.id + "' in parents"; }).join(" or ") + ")";
+        let url = DRIVE_API + "/files?q=" + enc(q) +
+          "&fields=" + enc("nextPageToken,files(id,name,parents)") +
+          "&pageSize=" + SEARCH_MAX_ITEMS;
+        if (pageToken !== null) {
+          url += "&pageToken=" + enc(pageToken);
+        }
+        const res = driveGet_(url);
+        const status = res.getResponseCode();
+        if (status !== 200) {
+          return { ok: false, error: "drive_" + status };
+        }
+        let data;
+        try {
+          data = JSON.parse(res.getContentText() || "{}");
+        } catch (err) {
+          data = {};
+        }
+        const files = data && Array.isArray(data.files) ? data.files : [];
+        for (let j = 0; j < files.length; j++) {
+          const f = files[j];
+          if (!f || typeof f.id !== "string" || !f.id) {
+            continue;
+          }
+          if (tree.length >= SEARCH_MAX_FOLDERS) {
+            break;
+          }
+          const name = typeof f.name === "string" ? f.name : "";
+          let parent = null;
+          if (Array.isArray(f.parents)) {
+            for (let k = 0; k < group.length; k++) {
+              if (f.parents.indexOf(group[k].id) !== -1) {
+                parent = group[k];
+                break;
+              }
+            }
+          }
+          if (!parent) {
+            parent = group[0];
+          }
+          const node = { id: f.id, path: parent.path ? parent.path + " / " + name : name };
+          tree.push(node);
+          next.push(node);
+        }
+        pageToken = data && typeof data.nextPageToken === "string" && data.nextPageToken
+          ? data.nextPageToken : null;
+      } while (pageToken !== null && tree.length < SEARCH_MAX_FOLDERS);
+    }
+    level = next;
+  }
+  return { ok: true, tree: tree };
+}
+
+/** C6: search file names across the upload tree, newest first, at most 100. */
+function handleSearch_(body) {
+  try {
+    const secret = secret_();
+    if (!secret) {
+      return jsonOut({ ok: false, error: "not_configured" });
+    }
+    if (!tokenOk_(secret, body.token)) {
+      return jsonOut({ ok: false, error: "auth" });
+    }
+    const q = typeof body.q === "string" ? body.q.trim() : "";
+    if (q.length < 1 || q.length > SEARCH_Q_MAX) {
+      return jsonOut({ ok: false, error: "bad_query" });
+    }
+    const rootId = searchRootId_();
+    if (!rootId) {
+      return jsonOut({ ok: true, items: [], more: false });
+    }
+    let tree = readTree_(rootId);
+    if (!tree) {
+      const walked = walkTree_(rootId);
+      if (!walked.ok) {
+        return jsonOut({ ok: false, error: walked.error });
+      }
+      tree = walked.tree;
+      writeTree_(tree);
+    }
+    const paths = {};
+    for (let i = 0; i < tree.length; i++) {
+      paths[tree[i].id] = typeof tree[i].path === "string" ? tree[i].path : "";
+    }
+
+    const enc = encodeURIComponent;
+    const esc = escapeQ_(q);
+    const all = [];
+    let hadMore = false;
+    for (let i = 0; i < tree.length; i += SEARCH_GROUP) {
+      const group = tree.slice(i, i + SEARCH_GROUP);
+      const qs = "(" + group.map(function (p) { return "'" + p.id + "' in parents"; }).join(" or ") +
+        ") and name contains '" + esc + "' and trashed = false and mimeType != '" + FOLDER_MIME + "'";
+      const url = DRIVE_API + "/files?q=" + enc(qs) +
+        "&fields=" + enc("nextPageToken,files(id,name,mimeType,size,hasThumbnail,createdTime,parents)") +
+        "&pageSize=" + SEARCH_MAX_ITEMS;
+      const res = driveGet_(url);
+      const status = res.getResponseCode();
+      if (status !== 200) {
+        return jsonOut({ ok: false, error: "drive_" + status });
+      }
+      let data;
+      try {
+        data = JSON.parse(res.getContentText() || "{}");
+      } catch (err) {
+        data = {};
+      }
+      if (data && typeof data.nextPageToken === "string" && data.nextPageToken) {
+        hadMore = true;
+      }
+      const files = data && Array.isArray(data.files) ? data.files : [];
+      for (let j = 0; j < files.length; j++) {
+        const f = files[j];
+        if (!f || typeof f.id !== "string" || !f.id) {
+          continue;
+        }
+        if (f.mimeType === FOLDER_MIME || f.trashed === true) {
+          continue;
+        }
+        let path = "";
+        const parents = Array.isArray(f.parents) ? f.parents : [];
+        for (let k = 0; k < parents.length; k++) {
+          if (Object.prototype.hasOwnProperty.call(paths, parents[k])) {
+            path = paths[parents[k]];
+            break;
+          }
+        }
+        if (!path && parents.length === 0 && group.length === 1) {
+          path = paths[group[0].id] || "";
+        }
+        all.push({
+          id: f.id,
+          t: ticket_(secret, f.id),
+          name: typeof f.name === "string" ? f.name : "",
+          kind: "file",
+          mimeType: typeof f.mimeType === "string" ? f.mimeType : "",
+          size: f.size !== undefined && f.size !== null && isFinite(Number(f.size))
+            ? Number(f.size)
+            : null,
+          hasThumb: f.hasThumbnail === true,
+          created: typeof f.createdTime === "string" && f.createdTime ? f.createdTime : null,
+          path: path
+        });
+      }
+    }
+    all.sort(function (a, b) {
+      const ca = a.created || "";
+      const cb = b.created || "";
+      if (ca === cb) {
+        return 0;
+      }
+      return ca < cb ? 1 : -1;
+    });
+    const capped = all.length > SEARCH_MAX_ITEMS;
+    const items = capped ? all.slice(0, SEARCH_MAX_ITEMS) : all;
+    return jsonOut({ ok: true, items: items, more: capped || hadMore });
+  } catch (err) {
+    console.error(err);
+    return jsonOut({ ok: false, error: "server" });
+  }
+}
+
+/** Extension of an old name: text after the last ".", only when 1..EXT_MAX chars. */
+function extOf_(name) {
+  const idx = name.lastIndexOf(".");
+  if (idx < 0) {
+    return "";
+  }
+  const ext = name.slice(idx + 1);
+  return ext.length >= 1 && ext.length <= EXT_MAX ? ext : "";
+}
+
+/** The cleaned new name keeps the old extension unless it already ends with it (any case). */
+function keepExt_(clean, oldName) {
+  const ext = extOf_(oldName);
+  if (!ext) {
+    return clean;
+  }
+  const lowerClean = clean.toLowerCase();
+  const lowerExt = ext.toLowerCase();
+  if (lowerClean.length >= lowerExt.length &&
+    lowerClean.slice(lowerClean.length - lowerExt.length) === lowerExt) {
+    return clean;
+  }
+  return clean + "." + ext;
+}
+
+/** Rename one listed file; returns its result entry, never throws. */
+function renameOne_(secret, item) {
+  if (!item || typeof item !== "object") {
+    return { id: null, ok: false, error: "bad_id" };
+  }
+  const id = item.id;
+  if (typeof id !== "string" || !ID_RE.test(id)) {
+    return { id: id === undefined ? null : id, ok: false, error: "bad_id" };
+  }
+  if (id === cachedRootId_()) {
+    return { id: id, ok: false, error: "not_found" };
+  }
+  if (!ticketOk_(secret, id, item.t)) {
+    return { id: id, ok: false, error: "not_found" };
+  }
+  const clean = cleanName(item.name, RENAME_NAME_MAX);
+  if (!clean) {
+    return { id: id, ok: false, error: "bad_name" };
+  }
+
+  const enc = encodeURIComponent;
+  const res = driveGet_(DRIVE_API + "/files/" + enc(id) + "?fields=" +
+    enc("id,name,mimeType,trashed,appProperties"));
+  const status = res.getResponseCode();
+  if (status === 404) {
+    return { id: id, ok: false, error: "not_found" };
+  }
+  if (status !== 200) {
+    return { id: id, ok: false, error: "drive_" + status };
+  }
+  let data;
+  try {
+    data = JSON.parse(res.getContentText() || "{}");
+  } catch (err) {
+    data = {};
+  }
+  if (!data || typeof data.name !== "string" || data.trashed === true ||
+    data.mimeType === FOLDER_MIME) {
+    return { id: id, ok: false, error: "not_found" };
+  }
+  const oldName = data.name;
+  const name = keepExt_(clean, oldName);
+  const existing = data.appProperties && typeof data.appProperties.origName === "string"
+    ? data.appProperties.origName : "";
+  const origName = existing || oldName;
+
+  const pres = UrlFetchApp.fetch(DRIVE_API + "/files/" + enc(id) + "?fields=" + enc("id,name"), {
+    method: "patch",
+    contentType: "application/json",
+    payload: JSON.stringify({ name: name, appProperties: { origName: origName } }),
+    headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true
+  });
+  const ps = pres.getResponseCode();
+  if (ps === 404) {
+    return { id: id, ok: false, error: "not_found" };
+  }
+  if (ps !== 200) {
+    return { id: id, ok: false, error: "drive_" + ps };
+  }
+  return { id: id, ok: true, name: name, oldName: oldName };
+}
+
+/** C7: batch rename listed files; per-item results in request order. */
+function handleRename_(body) {
+  try {
+    const secret = secret_();
+    if (!secret) {
+      return jsonOut({ ok: false, error: "not_configured" });
+    }
+    if (!tokenOk_(secret, body.token)) {
+      return jsonOut({ ok: false, error: "auth" });
+    }
+    const items = body.items;
+    if (!Array.isArray(items) || items.length < 1 || items.length > RENAME_MAX) {
+      return jsonOut({ ok: false, error: "bad_items" });
+    }
+    const results = [];
+    for (let i = 0; i < items.length; i++) {
+      results.push(renameOne_(secret, items[i]));
+    }
+    return jsonOut({ ok: true, results: results });
+  } catch (err) {
+    console.error(err);
+    return jsonOut({ ok: false, error: "server" });
+  }
 }
 
 /** True when a ledger value is due: non-numeric counts as due, like an empty one. */
