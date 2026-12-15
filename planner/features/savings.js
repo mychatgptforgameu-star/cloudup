@@ -253,6 +253,7 @@ export const feature = {
             { class: "p-empty" },
             ctx.art("empty-pets", "🐷", ""),
             h("p", { class: "pf-hint" }, "ยังไม่มีเป้าหมายออมเงิน ตั้งเป้าหมายแรกกันเลย"),
+            h("button", { class: "p-btn primary", type: "button", onclick: () => openGoalSheet(null) }, "+ เพิ่มเป้าหมาย"),
           ),
         );
       } else {

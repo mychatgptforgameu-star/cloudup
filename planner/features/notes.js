@@ -230,7 +230,8 @@ export const feature = {
         "div",
         { class: "p-empty pf-notes-empty" },
         ctx.art("empty-pets", "📝", ""),
-        h("p", {}, "ยังไม่มีโน้ต จดอะไรสักหน่อยไหม"),
+        h("p", {}, "ยังไม่มีโน้ต เพิ่มเลย"),
+        h("button", { class: "p-btn primary pf-notes-empty-add", type: "button", onclick: () => openAdd() }, "+ เพิ่ม"),
       );
     }
 
