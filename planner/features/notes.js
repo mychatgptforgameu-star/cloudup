@@ -1,6 +1,7 @@
 // planner/features/notes.js — quick notes: colors, pin, search, full-screen editor. Model pure; UI via ctx.confirm.
 import { h } from "../dom.js";
 import { thaiDate, isoOf, uid, TH_MONTHS_SHORT } from "../util.js";
+import { STICKERS } from "./diary-const.js";
 
 export const NOTE_COLORS = [
   { value: "#ffffff", label: "ขาว" },
@@ -8,10 +9,33 @@ export const NOTE_COLORS = [
   { value: "#fde4e7", label: "ชมพู" },
   { value: "#e4f2cf", label: "เขียว" },
   { value: "#e1f0fa", label: "ฟ้า" },
+  { value: "#ffe1c7", label: "ส้มพีช" },
+  { value: "#ffd6d6", label: "แดงอ่อน" },
+  { value: "#f7dcf0", label: "ชมพูม่วง" },
+  { value: "#e6dcf7", label: "ลาเวนเดอร์" },
+  { value: "#d6e4fb", label: "ฟ้าคราม" },
+  { value: "#d3eef2", label: "ฟ้าน้ำทะเล" },
+  { value: "#d6f3e6", label: "มินต์" },
+  { value: "#f3f7c6", label: "เหลืองมะนาว" },
+  { value: "#efe6da", label: "น้ำตาลอ่อน" },
 ];
+// Note icons are the felt sticker names; "" = no icon.
+export const NOTE_ICONS = STICKERS.map((s) => s.name);
 const DEFAULT_COLOR = "#fff1c9";
 const MAX_TITLE = 120;
 const colorOk = (c) => NOTE_COLORS.some((x) => x.value === c);
+const iconOk = (name) => typeof name === "string" && NOTE_ICONS.includes(name);
+
+function stickerEmoji(name) {
+  const st = STICKERS.find((s) => s.name === name);
+  return st ? st.emoji : "💗";
+}
+// Felt sticker art via ctx.art; an emoji span when ctx.art is missing (node tests without the shell).
+function iconArt(ctx, name, cls) {
+  const emoji = stickerEmoji(name);
+  if (ctx && typeof ctx.art === "function") return ctx.art("st-" + name, emoji, cls);
+  return h("span", { class: cls + " p-emoji", "aria-hidden": "true" }, emoji);
+}
 
 function empty() {
   return { notes: [] };
@@ -31,6 +55,7 @@ export function normalize(raw) {
       text: item.text,
       title: typeof item.title === "string" ? item.title.slice(0, MAX_TITLE) : "",
       color: colorOk(item.color) ? item.color : DEFAULT_COLOR,
+      icon: iconOk(item.icon) ? item.icon : "",
       pinned: item.pinned === true,
       created: Number.isFinite(item.created) ? item.created : now,
       updated: Number.isFinite(item.updated) ? item.updated : now,
@@ -39,8 +64,8 @@ export function normalize(raw) {
   return out;
 }
 
-// Blank title and text -> unchanged copy. New note is unpinned.
-export function addNote(data, { title, text, color } = {}, now = Date.now()) {
+// Blank title and text -> unchanged copy (an icon alone is still blank). New note is unpinned.
+export function addNote(data, { title, text, color, icon } = {}, now = Date.now()) {
   const base = normalize(data);
   const head = String(title ?? "").trim().slice(0, MAX_TITLE);
   const body = String(text ?? "").trim();
@@ -50,6 +75,7 @@ export function addNote(data, { title, text, color } = {}, now = Date.now()) {
     text: body,
     title: head,
     color: colorOk(color) ? color : DEFAULT_COLOR,
+    icon: iconOk(icon) ? icon : "",
     pinned: false,
     created: now,
     updated: now,
@@ -57,7 +83,7 @@ export function addNote(data, { title, text, color } = {}, now = Date.now()) {
   return base;
 }
 
-// patch: { title?, text?, color?, pinned? }. Blank text keeps the old one unless a title is set; sets updated.
+// patch: { title?, text?, color?, icon?, pinned? }. Blank text keeps the old one unless a title is set; sets updated.
 export function editNote(data, id, patch = {}, now = Date.now()) {
   const base = normalize(data);
   const note = base.notes.find((n) => n.id === id);
@@ -68,6 +94,7 @@ export function editNote(data, id, patch = {}, now = Date.now()) {
     if (body !== "" || note.title !== "") note.text = body;
   }
   if (patch && colorOk(patch.color)) note.color = patch.color;
+  if (patch && (patch.icon === "" || iconOk(patch.icon))) note.icon = patch.icon;
   if (patch && typeof patch.pinned === "boolean") note.pinned = patch.pinned;
   note.updated = now;
   return base;
@@ -214,7 +241,12 @@ export const feature = {
           "button",
           { class: "pf-notes-open", type: "button", onclick: () => openEdit(note) },
           note.pinned ? h("span", { class: "pf-notes-pin", "aria-hidden": "true" }, "📌") : null,
-          h("span", { class: "pf-notes-line" }, noteHeading(note)),
+          h(
+            "span",
+            { class: "pf-notes-line" },
+            note.icon ? iconArt(ctx, note.icon, "pf-notes-icon") : null,
+            noteHeading(note),
+          ),
           more ? h("span", { class: "pf-notes-more" }, more) : null,
           h("span", { class: "p-sub pf-notes-time" }, "แก้ไข " + stamp(note.updated)),
         ),
@@ -282,33 +314,35 @@ export const feature = {
       openEditor(note);
     }
 
-    // Full-screen editor page (classes pf-ne-). Leaves save; a blank new note is dropped.
+    // Full-screen editor page (classes pf-ne-). Leaves save; a blank or icon-only new note is dropped.
     function openEditor(note) {
       if (closeEditor) closeEditor();
       const isNew = !note;
-      const original = isNew ? null : { id: note.id, title: note.title, text: note.text, color: note.color };
+      const original = isNew
+        ? null
+        : { id: note.id, title: note.title, text: note.text, color: note.color, icon: note.icon || "" };
       let color = isNew ? DEFAULT_COLOR : note.color;
+      let icon = isNew ? "" : note.icon || "";
+      let openPanel = null;
+      let panelEl = null;
+      let headIconEl = null;
+      let swatches = [];
+      let iconCells = [];
       let closed = false;
       let editorEl = null;
 
-      const dots = NOTE_COLORS.map((c) => ({
-        value: c.value,
-        btn: h("button", {
-          class: "pf-ne-dot" + (c.value === color ? " on" : ""),
-          type: "button",
-          style: `background:${c.value}`,
-          "aria-label": c.label,
-          "aria-pressed": c.value === color ? "true" : "false",
-          onclick: () => {
-            color = c.value;
-            for (const d of dots) {
-              d.btn.classList.toggle("on", d.value === color);
-              d.btn.setAttribute("aria-pressed", d.value === color ? "true" : "false");
-            }
-          },
-        }),
-      }));
-
+      const colorBtn = h("button", {
+        class: "pf-ne-colorbtn",
+        type: "button",
+        "aria-label": "เปลี่ยนสี",
+        onclick: () => togglePanel("color"),
+      });
+      const iconBtn = h("button", {
+        class: "pf-ne-iconbtn",
+        type: "button",
+        "aria-label": "เลือกไอคอน",
+        onclick: () => togglePanel("icon"),
+      });
       const backBtn = h("button", { class: "pf-ne-back", type: "button", "aria-label": "กลับ", onclick: () => close(true) }, "←");
       const delBtn = isNew
         ? null
@@ -318,7 +352,8 @@ export const feature = {
         { class: "pf-ne-top" },
         backBtn,
         h("span", { class: "p-grow" }),
-        dots.map((d) => d.btn),
+        colorBtn,
+        iconBtn,
         delBtn,
       );
       const titleEl = h("input", {
@@ -329,6 +364,7 @@ export const feature = {
         "aria-label": "หัวข้อ",
         value: isNew ? "" : note.title,
       });
+      const head = h("div", { class: "pf-ne-head" }, titleEl);
       const dateEl = h("div", { class: "pf-ne-date" }, editorStamp(isNew ? Date.now() : note.updated));
       const bodyEl = h("textarea", {
         class: "pf-ne-body",
@@ -336,7 +372,122 @@ export const feature = {
         "aria-label": "ข้อความ",
         value: isNew ? "" : note.text,
       });
-      const card = h("div", { class: "pf-ne-card" }, bodyEl);
+      const card = h("div", { class: "pf-ne-card", style: `background:${color}` }, bodyEl);
+
+      function fillColorBtn() {
+        colorBtn.replaceChildren(h("span", { class: "pf-ne-colordot", style: `background:${color}` }));
+      }
+      function fillIconBtn() {
+        iconBtn.replaceChildren(
+          icon === ""
+            ? h("span", { class: "pf-ne-iconnone", "aria-hidden": "true" }, "🙂")
+            : iconArt(ctx, icon, "pf-ne-iconimg"),
+        );
+      }
+      function paintHeadIcon() {
+        if (headIconEl) {
+          headIconEl.remove();
+          headIconEl = null;
+        }
+        if (icon !== "") {
+          headIconEl = iconArt(ctx, icon, "pf-ne-headicon");
+          head.insertBefore(headIconEl, titleEl);
+        }
+      }
+      function setColor(value) {
+        color = value;
+        fillColorBtn();
+        card.style.background = color;
+        for (const s of swatches) {
+          s.btn.classList.toggle("on", s.value === color);
+          s.btn.setAttribute("aria-pressed", s.value === color ? "true" : "false");
+        }
+      }
+      function setIcon(value) {
+        icon = value;
+        fillIconBtn();
+        paintHeadIcon();
+        for (const c of iconCells) {
+          c.btn.classList.toggle("on", c.value === icon);
+          c.btn.setAttribute("aria-pressed", c.value === icon ? "true" : "false");
+        }
+      }
+      function buildColorPanel() {
+        swatches = NOTE_COLORS.map((c) => ({
+          value: c.value,
+          btn: h("button", {
+            class: "pf-ne-swatch" + (c.value === color ? " on" : ""),
+            type: "button",
+            style: `background:${c.value}`,
+            "aria-label": c.label,
+            "aria-pressed": c.value === color ? "true" : "false",
+            onclick: () => setColor(c.value),
+          }),
+        }));
+        return h(
+          "div",
+          { class: "pf-ne-panel" },
+          h("div", { class: "pf-ne-panel-title" }, "สีโน้ต"),
+          h("div", { class: "pf-ne-swatches" }, swatches.map((s) => s.btn)),
+        );
+      }
+      function buildIconPanel() {
+        iconCells = [
+          {
+            value: "",
+            btn: h(
+              "button",
+              {
+                class: "pf-ne-icon-cell" + (icon === "" ? " on" : ""),
+                type: "button",
+                "aria-pressed": icon === "" ? "true" : "false",
+                onclick: () => setIcon(""),
+              },
+              "ไม่มี",
+            ),
+          },
+        ].concat(
+          NOTE_ICONS.map((name) => ({
+            value: name,
+            btn: h(
+              "button",
+              {
+                class: "pf-ne-icon-cell" + (name === icon ? " on" : ""),
+                type: "button",
+                "aria-label": name,
+                "aria-pressed": name === icon ? "true" : "false",
+                onclick: () => setIcon(name),
+              },
+              iconArt(ctx, name, "pf-ne-cellicon"),
+            ),
+          })),
+        );
+        return h(
+          "div",
+          { class: "pf-ne-panel" },
+          h("div", { class: "pf-ne-panel-title" }, "ไอคอน"),
+          h("div", { class: "pf-ne-icons" }, iconCells.map((c) => c.btn)),
+        );
+      }
+      function closePanel() {
+        if (panelEl) panelEl.remove();
+        panelEl = null;
+        openPanel = null;
+        swatches = [];
+        iconCells = [];
+      }
+      function togglePanel(kind) {
+        const same = openPanel === kind;
+        closePanel();
+        if (same) return;
+        openPanel = kind;
+        panelEl = kind === "color" ? buildColorPanel() : buildIconPanel();
+        editorEl.insertBefore(panelEl, card);
+      }
+
+      fillColorBtn();
+      fillIconBtn();
+      paintHeadIcon();
       editorEl = h(
         "div",
         {
@@ -352,7 +503,7 @@ export const feature = {
           },
         },
         top,
-        titleEl,
+        head,
         dateEl,
         card,
       );
@@ -364,10 +515,10 @@ export const feature = {
         const nextText = textVal.trim();
         if (isNew) {
           if (nextTitle === "" && nextText === "") return;
-          save(addNote(read(), { title: titleVal, text: textVal, color }, Date.now()));
+          save(addNote(read(), { title: titleVal, text: textVal, color, icon }, Date.now()));
         } else {
-          if (nextTitle === original.title && nextText === original.text && color === original.color) return;
-          save(editNote(read(), original.id, { title: titleVal, text: textVal, color }, Date.now()));
+          if (nextTitle === original.title && nextText === original.text && color === original.color && icon === original.icon) return;
+          save(editNote(read(), original.id, { title: titleVal, text: textVal, color, icon }, Date.now()));
         }
         if (typeof ctx.toast === "function") ctx.toast("บันทึกแล้ว");
       }

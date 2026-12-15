@@ -47,6 +47,17 @@
   font-weight: 700;
   color: var(--p-ink);
 }
+.pf-notes-icon {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  vertical-align: middle;
+  margin-right: 6px;
+  font-size: 22px;
+  line-height: 1;
+  text-align: center;
+}
 .pf-notes-more {
   display: -webkit-box;
   -webkit-line-clamp: 6;
@@ -128,18 +139,112 @@
   place-items: center;
   cursor: pointer;
 }
-.pf-ne-dot {
+.pf-ne-colorbtn,
+.pf-ne-iconbtn {
   appearance: none;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 44px;
+  height: 44px;
   padding: 0;
+  border: 0;
   border-radius: 50%;
-  border: 2px solid rgba(0, 0, 0, 0.12);
+  background: #fff;
+  box-shadow: var(--p-shadow);
+  color: var(--p-ink);
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
   cursor: pointer;
 }
-.pf-ne-dot.on {
-  border-color: var(--p-ink);
+.pf-ne-colordot {
+  display: block;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+}
+.pf-ne-iconimg {
+  display: block;
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  font-size: 24px;
+  line-height: 1;
+  text-align: center;
+}
+.pf-ne-iconnone {
+  display: block;
+  line-height: 1;
+}
+.pf-ne-panel {
+  margin: 0 16px 12px;
+  padding: 12px;
+  background: #fff;
+  border-radius: 18px;
+  box-shadow: var(--p-shadow);
+}
+.pf-ne-panel-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--p-ink);
+}
+.pf-ne-swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 36px);
+  gap: 10px;
+}
+.pf-ne-swatch {
+  appearance: none;
+  width: 36px;
+  height: 36px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  cursor: pointer;
+}
+.pf-ne-swatch.on {
+  border: 3px solid var(--p-ink);
+}
+.pf-ne-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 52px);
+  gap: 10px;
+}
+.pf-ne-icon-cell {
+  appearance: none;
+  width: 52px;
+  height: 52px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 14px;
+  background: var(--p-bg);
+  color: var(--p-text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.pf-ne-icon-cell.on {
+  background: var(--p-green-soft);
+  border-color: var(--p-green);
+}
+.pf-ne-cellicon {
+  display: block;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  font-size: 30px;
+  line-height: 1;
+  text-align: center;
 }
 .pf-ne-del {
   appearance: none;
@@ -155,12 +260,30 @@
   line-height: 1;
   cursor: pointer;
 }
+.pf-ne-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 16px 2px;
+}
+.pf-ne-headicon {
+  display: block;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  font-size: 34px;
+  line-height: 1;
+  text-align: center;
+}
 .pf-ne-title {
   display: block;
   box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
   width: 100%;
   margin: 0;
-  padding: 18px 16px 2px;
+  padding: 0;
   border: 0;
   background: transparent;
   font: inherit;

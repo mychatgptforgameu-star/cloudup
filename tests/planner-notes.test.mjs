@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   feature,
   NOTE_COLORS,
+  NOTE_ICONS,
   normalize,
   addNote,
   editNote,
@@ -15,6 +16,7 @@ import {
   noteHeading,
   editorStamp,
 } from "../planner/features/notes.js";
+import { STICKERS } from "../planner/features/diary-const.js";
 
 function deepFreeze(value) {
   if (value && typeof value === "object") {
@@ -49,7 +51,26 @@ test("NOTE_COLORS is the fixed palette", () => {
     { value: "#fde4e7", label: "ชมพู" },
     { value: "#e4f2cf", label: "เขียว" },
     { value: "#e1f0fa", label: "ฟ้า" },
+    { value: "#ffe1c7", label: "ส้มพีช" },
+    { value: "#ffd6d6", label: "แดงอ่อน" },
+    { value: "#f7dcf0", label: "ชมพูม่วง" },
+    { value: "#e6dcf7", label: "ลาเวนเดอร์" },
+    { value: "#d6e4fb", label: "ฟ้าคราม" },
+    { value: "#d3eef2", label: "ฟ้าน้ำทะเล" },
+    { value: "#d6f3e6", label: "มินต์" },
+    { value: "#f3f7c6", label: "เหลืองมะนาว" },
+    { value: "#efe6da", label: "น้ำตาลอ่อน" },
   ]);
+});
+
+test("NOTE_ICONS lists the felt sticker names in order", () => {
+  assert.equal(NOTE_ICONS.length, 16);
+  assert.deepEqual(
+    NOTE_ICONS,
+    STICKERS.map((s) => s.name),
+  );
+  assert.deepEqual(NOTE_ICONS.slice(0, 3), ["miso", "sarang", "pets"]);
+  assert.equal(NOTE_ICONS[15], "rainbow");
 });
 
 test("empty gives a fresh notes container", () => {
@@ -76,6 +97,7 @@ test("normalize drops bad items and fills defaults", () => {
     text: "เก็บไว้",
     title: "",
     color: "#e4f2cf",
+    icon: "",
     pinned: true,
     created: at("2026-12-05"),
     updated: at("2026-12-06"),
@@ -367,5 +389,112 @@ test("new model helpers run on deep-frozen input without mutation", () => {
   );
   assert.equal(addNote(base, { title: "ใหม่" }, 1).notes.length, 2);
   assert.equal(editNote(base, "t", { title: "เปลี่ยน", text: "" }, 1).notes[0].title, "เปลี่ยน");
+  assert.equal(JSON.stringify(base), before);
+});
+
+test("all 14 colors are accepted by normalize, addNote and editNote", () => {
+  assert.equal(NOTE_COLORS.length, 14);
+  const now = at("2026-12-15", 9);
+  for (const c of NOTE_COLORS) {
+    const frozen = deepFreeze(data(note("a", "body", { color: c.value })));
+    assert.equal(normalize(frozen).notes[0].color, c.value);
+    assert.equal(addNote(deepFreeze(data()), { text: "x", color: c.value }, now).notes[0].color, c.value);
+    const edited = editNote(frozen, "a", { color: c.value }, now);
+    assert.equal(edited.notes[0].color, c.value);
+  }
+});
+
+test("normalize keeps a valid icon and turns an invalid or missing one into empty", () => {
+  const raw = deepFreeze({
+    notes: [
+      note("good", "a", { icon: "heart" }),
+      note("last", "b", { icon: "rainbow" }),
+      note("empty", "c", { icon: "" }),
+      note("missing", "d"),
+      note("bad", "e", { icon: "nope" }),
+      note("num", "f", { icon: 5 }),
+      note("nil", "g", { icon: null }),
+      note("obj", "h", { icon: { name: "heart" } }),
+      note("proto", "i", { icon: "constructor" }),
+      note("space", "j", { icon: " heart " }),
+    ],
+  });
+  const out = normalize(raw);
+  assert.deepEqual(
+    out.notes.map((n) => n.icon),
+    ["heart", "rainbow", "", "", "", "", "", "", "", ""],
+  );
+  for (const name of NOTE_ICONS) {
+    assert.equal(normalize({ notes: [note("x", "y", { icon: name })] }).notes[0].icon, name);
+  }
+});
+
+test("addNote stores a valid icon and defaults a bad or missing one to empty", () => {
+  const now = at("2026-12-15", 9);
+  const ok = addNote(deepFreeze(data()), { text: "มีไอคอน", icon: "cat" }, now);
+  assert.equal(ok.notes[0].icon, "cat");
+  for (const name of NOTE_ICONS) {
+    assert.equal(addNote(deepFreeze(data()), { text: "x", icon: name }, now).notes[0].icon, name);
+  }
+  assert.equal(addNote(deepFreeze(data()), { text: "x" }, now).notes[0].icon, "");
+  assert.equal(addNote(deepFreeze(data()), { text: "x", icon: "" }, now).notes[0].icon, "");
+  assert.equal(addNote(deepFreeze(data()), { text: "x", icon: "nope" }, now).notes[0].icon, "");
+  assert.equal(addNote(deepFreeze(data()), { text: "x", icon: 7 }, now).notes[0].icon, "");
+  assert.equal(addNote(deepFreeze(data()), { title: "หัว", icon: "star" }, now).notes[0].icon, "star");
+});
+
+test("addNote drops a note that has only an icon", () => {
+  const base = FIXTURE();
+  const now = at("2026-12-15", 9);
+  for (const input of [{ icon: "heart" }, { title: "   ", text: "\n", icon: "heart" }, { title: "", text: "  ", icon: "cat" }]) {
+    assert.deepEqual(addNote(base, input, now), normalize(base));
+  }
+  assert.deepEqual(addNote(deepFreeze(data()), { icon: "heart" }, now), { notes: [] });
+});
+
+test("editNote sets an icon, clears it with an empty string and ignores a bad one", () => {
+  const now = at("2026-12-15", 9);
+  const set = editNote(FIXTURE(), "c", { icon: "sun" }, now);
+  const c1 = set.notes.find((x) => x.id === "c");
+  assert.equal(c1.icon, "sun");
+  assert.equal(c1.updated, now);
+  assert.equal(c1.text, "โน้ตเก่า");
+  assert.equal(c1.color, "#fde4e7");
+  const cleared = editNote(set, "c", { icon: "" }, now);
+  assert.equal(cleared.notes.find((x) => x.id === "c").icon, "");
+  const bad = editNote(set, "c", { icon: "nope" }, now);
+  assert.equal(bad.notes.find((x) => x.id === "c").icon, "sun");
+  const badType = editNote(set, "c", { icon: 5 }, now);
+  assert.equal(badType.notes.find((x) => x.id === "c").icon, "sun");
+  const badNull = editNote(set, "c", { icon: null }, now);
+  assert.equal(badNull.notes.find((x) => x.id === "c").icon, "sun");
+  const untouched = editNote(FIXTURE(), "a", { icon: "cat" }, now);
+  assert.equal(untouched.notes.find((x) => x.id === "a").icon, "cat");
+  assert.equal(untouched.notes.find((x) => x.id === "c").icon, "");
+  for (const name of NOTE_ICONS) {
+    const out = editNote(FIXTURE(), "b", { icon: name }, now);
+    assert.equal(out.notes.find((x) => x.id === "b").icon, name);
+  }
+  assert.deepEqual(editNote(FIXTURE(), "zzz", { icon: "heart" }, now), normalize(FIXTURE()));
+});
+
+test("icon helpers run on deep-frozen input without mutation", () => {
+  const base = deepFreeze(
+    data(note("a", "body", { icon: "flower", color: "#ffe1c7" }), note("b", "ไม่มีไอคอน")),
+  );
+  const before = JSON.stringify(base);
+  const norm = normalize(base);
+  assert.equal(norm.notes[0].icon, "flower");
+  assert.equal(norm.notes[1].icon, "");
+  const added = addNote(base, { text: "ใหม่", icon: "music", color: "#d6f3e6" }, 1);
+  assert.equal(added.notes[2].icon, "music");
+  assert.equal(added.notes[2].color, "#d6f3e6");
+  const set = editNote(base, "b", { icon: "gift" }, 1);
+  assert.equal(set.notes[1].icon, "gift");
+  const cleared = editNote(base, "a", { icon: "" }, 1);
+  assert.equal(cleared.notes[0].icon, "");
+  const bad = editNote(base, "a", { icon: "bad" }, 1);
+  assert.equal(bad.notes[0].icon, "flower");
+  assert.deepEqual(addNote(base, { icon: "gift" }, 1), norm);
   assert.equal(JSON.stringify(base), before);
 });
