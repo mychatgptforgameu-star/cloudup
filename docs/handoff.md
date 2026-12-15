@@ -1,5 +1,8 @@
 # Handoff
-Updated: 2026-12-16 03:45 (session b46947)
+Updated: 2026-12-16 04:00 (session b46947)
+
+## DONE 2026-12-16 04:00: full-screen note editor (owner screenshot "ให้มีช่องพิมข้อความเหมือนเขานะ"), de65eaf, sw v38 live
+- `planner/features/notes.js` openEditor (classes `pf-ne-*`, CSS `notes.css:96-205`): round back ←, title "หัวข้อ...", editorStamp date, white body card, colour dots, 🗑 for existing; leaving (back/Escape/unmount) saves, blank new dropped. Model: optional `title`, noteHeading, editorStamp. Quick-add sheet unchanged. Probe `C:\Users\U\kimi-work\cloudup-live\noteedprobe.mjs <base> <width> [shotDir]` 390/320 PASS.
 
 ## DONE 2026-12-16 03:45: empty-state add buttons (owner circled โน้ตด่วน "ยังไม่มีโน้ต เพิ่มเลย + เพิ่ม"), 06b7c86, sw v37 live
 - `planner/features/notes.js:233-234` text + "+ เพิ่ม" -> openAdd; `planner/features/savings.js:256` "+ เพิ่มเป้าหมาย" -> openGoalSheet(null); `planner/base.css` `.p-empty .p-btn` margin. Other features already had add buttons. Probe `C:\Users\U\kimi-work\cloudup-live\emptyprobe.mjs <base> <width> [shotDir]` 390/320 PASS.
